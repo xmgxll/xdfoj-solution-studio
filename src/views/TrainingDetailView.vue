@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import Icon from '../components/Icon.vue'
 import Modal from '../components/Modal.vue'
@@ -28,6 +28,8 @@ const problemsError = ref('')
 
 const password = ref('')
 const showPassword = ref(false)
+const showPasswordModal = ref(false)
+const pwInput = ref(null)
 const gateLoading = ref(false)
 const gateError = ref('')
 
@@ -110,6 +112,7 @@ async function loadProblems() {
       hasAccess.value = false
       problemsLoaded.value = false
       gateError.value = e.message || '该训练已加密，请输入团队训练密码'
+      showPasswordModal.value = true
     } else {
       problemsError.value = e.message || '读取训练题目失败'
     }
@@ -129,11 +132,15 @@ async function loadTraining() {
   gateError.value = ''
   problemsError.value = ''
   descExpanded.value = false
+  showPasswordModal.value = false
+  password.value = ''
+  showPassword.value = false
   try {
     const r = await fetchTraining(tid.value)
     training.value = r.training
     hasAccess.value = !!r.access
     if (hasAccess.value) await loadProblems()
+    else showPasswordModal.value = true
   } catch (e) {
     if (e.code !== 'NEED_LOGIN') error.value = e.message || '读取训练信息失败'
   } finally {
@@ -141,11 +148,37 @@ async function loadTraining() {
   }
 }
 
+function focusPasswordInput() {
+  nextTick(() => {
+    const el = pwInput.value
+    if (!el) return
+    el.focus()
+    try { el.select() } catch { /* ignore */ }
+  })
+}
+
+function openPasswordModal() {
+  gateError.value = ''
+  showPasswordModal.value = true
+}
+
+function onPasswordModalClose() {
+  if (gateLoading.value) return
+  gateError.value = ''
+  password.value = ''
+  showPassword.value = false
+}
+
+watch(showPasswordModal, (v) => {
+  if (v) focusPasswordInput()
+})
+
 async function submitPassword() {
   if (gateLoading.value) return
   const pw = password.value.trim()
   if (!pw) {
     gateError.value = '请输入团队训练密码'
+    focusPasswordInput()
     return
   }
   gateLoading.value = true
@@ -153,11 +186,16 @@ async function submitPassword() {
   try {
     await registerTraining(tid.value, pw)
     password.value = ''
+    showPassword.value = false
+    showPasswordModal.value = false
     hasAccess.value = true
     toast('训练密码验证成功')
     await loadProblems()
   } catch (e) {
-    if (e.code !== 'NEED_LOGIN') gateError.value = e.message || '训练密码验证失败，请重试'
+    if (e.code !== 'NEED_LOGIN') {
+      gateError.value = e.message || '训练密码验证失败，请重试'
+      focusPasswordInput()
+    }
   } finally {
     gateLoading.value = false
   }
@@ -320,32 +358,15 @@ watch(tid, (v, old) => {
         </div>
       </div>
 
-      <!-- 训练密码门 -->
-      <div v-if="!hasAccess" class="card tk-gate">
+      <!-- 未解锁：锁定占位页（密码在弹窗中输入） -->
+      <div v-if="!hasAccess" class="card tk-locked">
         <div class="tk-gate-icon"><Icon name="lock" :size="28" /></div>
-        <h2>请输入团队训练密码</h2>
-        <p class="tk-gate-sub">「{{ training.title }}」是{{ authInfo.label }}，请输入教练提供的训练密码后查看训练简介与题目。</p>
-        <form class="tk-pw-form" @submit.prevent="submitPassword">
-          <div class="tk-pw-field" :class="{ err: !!gateError }">
-            <Icon name="lock" :size="17" />
-            <input
-              v-model="password"
-              :type="showPassword ? 'text' : 'password'"
-              name="training-password"
-              placeholder="请输入团队训练密码"
-              autocomplete="off"
-              :disabled="gateLoading"
-              aria-label="团队训练密码"
-            />
-            <button type="button" class="tk-eye" tabindex="-1" @click="showPassword = !showPassword">{{ showPassword ? '隐藏' : '显示' }}</button>
-          </div>
-          <button class="tm-btn tm-btn-primary tk-pw-submit" type="submit" :disabled="gateLoading">
-            <span v-if="gateLoading" class="spin"></span>
-            {{ gateLoading ? '正在验证…' : '验证密码并进入训练' }}
-          </button>
-        </form>
-        <div v-if="gateError" class="tk-gate-err" role="alert"><Icon name="alert-circle" :size="15" /> {{ gateError }}</div>
-        <div class="tk-gate-hint">
+        <h2>该训练已加密</h2>
+        <p class="tk-locked-sub">「{{ training.title }}」是{{ authInfo.label }}，输入教练提供的团队训练密码后即可查看训练简介与题目。</p>
+        <button class="tm-btn tm-btn-primary tk-locked-btn" type="button" @click="openPasswordModal">
+          <Icon name="lock" :size="15" /> 输入团队训练密码
+        </button>
+        <div class="tk-gate-hint tk-locked-hint">
           <Icon name="info" :size="15" />
           <span>训练密码由创建该训练的教练提供。验证通过后，新东方 OJ 账号会记住本次训练访问权限，无需重复输入。</span>
         </div>
@@ -458,6 +479,44 @@ watch(tid, (v, old) => {
       </template>
     </template>
 
+    <!-- 团队训练密码弹窗 -->
+    <Modal v-model="showPasswordModal" title="请输入团队训练密码" :close-on-mask="!gateLoading" @close="onPasswordModalClose">
+      <div class="tk-gate">
+        <div class="tk-gate-head">
+          <div class="tk-gate-icon"><Icon name="lock" :size="24" /></div>
+          <div class="tk-gate-copy">
+            <div class="tk-gate-title">「{{ training?.title || '团队训练' }}」</div>
+            <p class="tk-gate-sub">这是{{ authInfo.label }}，请输入教练提供的训练密码后查看训练简介与题目。</p>
+          </div>
+        </div>
+        <form class="tk-pw-form" @submit.prevent="submitPassword">
+          <div class="tk-pw-field" :class="{ err: !!gateError }">
+            <Icon name="lock" :size="17" />
+            <input
+              ref="pwInput"
+              v-model="password"
+              :type="showPassword ? 'text' : 'password'"
+              name="training-password"
+              placeholder="请输入团队训练密码"
+              autocomplete="off"
+              :disabled="gateLoading"
+              aria-label="团队训练密码"
+            />
+            <button type="button" class="tk-eye" tabindex="-1" @click="showPassword = !showPassword">{{ showPassword ? '隐藏' : '显示' }}</button>
+          </div>
+          <button class="tm-btn tm-btn-primary tk-pw-submit" type="submit" :disabled="gateLoading">
+            <span v-if="gateLoading" class="spin"></span>
+            {{ gateLoading ? '正在验证…' : '验证密码并进入训练' }}
+          </button>
+        </form>
+        <div v-if="gateError" class="tk-gate-err" role="alert"><Icon name="alert-circle" :size="15" /> {{ gateError }}</div>
+        <div class="tk-gate-hint">
+          <Icon name="info" :size="15" />
+          <span>训练密码由创建该训练的教练提供。验证通过后，新东方 OJ 账号会记住本次训练访问权限，无需重复输入。</span>
+        </div>
+      </div>
+    </Modal>
+
     <!-- 导出题解文件弹窗 -->
     <Modal v-model="showExport" title="导出题解文件" :close-on-mask="!exporting">
       <div class="ex-sum">
@@ -548,11 +607,21 @@ watch(tid, (v, old) => {
 .tk-hero-stats b { display: block; font-size: 20px; font-weight: 800; color: #1c2c47; line-height: 1.15; font-variant-numeric: tabular-nums; }
 .tk-hero-stats span { font-size: 11.5px; color: #8b97a9; }
 
-/* ---------- 训练密码门 ---------- */
-.tk-gate { max-width: 560px; margin: 34px auto 0; padding: 34px 36px 30px; border-radius: 22px; border: 1px solid #e7edf5; background: #fff; text-align: center; box-shadow: 0 16px 44px rgba(34, 65, 130, .08); }
-.tk-gate-icon { width: 64px; height: 64px; border-radius: 20px; margin: 0 auto 16px; display: flex; align-items: center; justify-content: center; color: #fff; background: linear-gradient(135deg, #5537dc, #7f63fa); box-shadow: 0 10px 24px rgba(85, 55, 220, .24); }
-.tk-gate h2 { margin: 0 0 8px; font-size: 20px; font-weight: 800; color: #17233d; }
-.tk-gate-sub { margin: 0 auto 22px; font-size: 13.5px; line-height: 1.75; color: #6e7d93; max-width: 440px; }
+/* ---------- 未解锁占位与训练密码弹窗 ---------- */
+.tk-locked { max-width: 560px; margin: 34px auto 0; padding: 34px 36px 30px; border-radius: 22px; border: 1px solid #e7edf5; background: #fff; text-align: center; box-shadow: 0 16px 44px rgba(34, 65, 130, .08); }
+.tk-gate-icon { width: 64px; height: 64px; border-radius: 20px; margin: 0 auto 16px; display: flex; align-items: center; justify-content: center; flex-shrink: 0; color: #fff; background: linear-gradient(135deg, #5537dc, #7f63fa); box-shadow: 0 10px 24px rgba(85, 55, 220, .24); }
+.tk-locked h2 { margin: 0 0 8px; font-size: 20px; font-weight: 800; color: #17233d; }
+.tk-locked-sub { margin: 0 auto 22px; font-size: 13.5px; line-height: 1.75; color: #6e7d93; max-width: 440px; }
+.tk-locked-btn { height: 42px; padding: 0 20px; font-size: 14px; border-radius: 11px; }
+.tk-locked-hint { max-width: 460px; margin-left: auto; margin-right: auto; }
+
+.tk-gate { display: flex; flex-direction: column; gap: 14px; }
+.tk-gate-head { display: flex; align-items: center; gap: 14px; padding: 4px 0 2px; }
+.tk-gate-head .tk-gate-icon { width: 52px; height: 52px; border-radius: 15px; margin: 0; box-shadow: 0 7px 18px rgba(85, 55, 220, .2); }
+.tk-gate-head .tk-gate-icon :deep(svg) { width: 24px; height: 24px; }
+.tk-gate-copy { flex: 1; min-width: 0; }
+.tk-gate-title { font-size: 14.5px; font-weight: 800; color: #1c2b45; line-height: 1.5; word-break: break-word; }
+.tk-gate-sub { margin: 4px 0 0; font-size: 12.5px; line-height: 1.65; color: #6e7d93; text-align: left; }
 .tk-pw-form { display: flex; flex-direction: column; gap: 12px; }
 .tk-pw-field { display: flex; align-items: center; gap: 9px; height: 48px; padding: 0 12px 0 15px; border-radius: 12px; border: 1.5px solid #dbe4f2; background: #fbfcff; color: #8a98ad; transition: border-color .15s, box-shadow .15s; }
 .tk-pw-field:focus-within { border-color: #2f6bff; box-shadow: 0 0 0 3px rgba(47, 107, 255, .12); background: #fff; }
@@ -560,9 +629,9 @@ watch(tid, (v, old) => {
 .tk-pw-field input { flex: 1; min-width: 0; height: 100%; border: none; outline: none; background: transparent; font-size: 15px; color: #17233d; letter-spacing: .5px; }
 .tk-pw-field input::placeholder { color: #a3afc0; letter-spacing: 0; }
 .tk-eye { border: none; background: none; color: #2f6bff; font-size: 12.5px; font-weight: 700; cursor: pointer; padding: 5px 4px; }
-.tk-pw-submit { height: 46px; font-size: 14.5px; border-radius: 12px; }
-.tk-gate-err { margin-top: 12px; display: inline-flex; align-items: center; gap: 6px; padding: 8px 13px; border-radius: 9px; background: #fff1f1; border: 1px solid #ffd2d2; color: #c22f2f; font-size: 13px; font-weight: 600; }
-.tk-gate-hint { margin-top: 18px; display: flex; align-items: flex-start; gap: 7px; text-align: left; padding: 10px 12px; border-radius: 10px; background: #f6f9ff; color: #7688a3; font-size: 12px; line-height: 1.65; }
+.tk-pw-submit { width: 100%; height: 46px; font-size: 14.5px; border-radius: 12px; }
+.tk-gate-err { display: flex; align-items: center; gap: 6px; width: 100%; box-sizing: border-box; padding: 8px 13px; border-radius: 9px; background: #fff1f1; border: 1px solid #ffd2d2; color: #c22f2f; font-size: 13px; font-weight: 600; text-align: left; }
+.tk-gate-hint { display: flex; align-items: flex-start; gap: 7px; text-align: left; padding: 10px 12px; border-radius: 10px; background: #f6f9ff; color: #7688a3; font-size: 12px; line-height: 1.65; }
 .tk-gate-hint :deep(svg) { flex-shrink: 0; margin-top: 2px; color: #6f8fd8; }
 
 /* ---------- 简介 ---------- */
@@ -673,11 +742,14 @@ watch(tid, (v, old) => {
   .tk-hero-stats { display: none; }
   .tk-toolbar { flex-direction: column; align-items: stretch; }
   .tk-export-btn { align-self: flex-start; }
-  .tk-gate { padding: 26px 20px 24px; margin-top: 12px; }
+  .tk-locked { padding: 26px 20px 24px; margin-top: 12px; }
 }
 @media (max-width: 760px) {
   .tk-hero-main { align-items: flex-start; }
   .tk-hero-icon { width: 48px; height: 48px; border-radius: 13px; }
   .tk-title-row h1 { font-size: 18px; }
+  .tk-gate-head { align-items: flex-start; gap: 11px; }
+  .tk-gate-head .tk-gate-icon { width: 44px; height: 44px; border-radius: 13px; }
+  .tk-gate-title { font-size: 13.5px; }
 }
 </style>
