@@ -63,6 +63,21 @@ const form = reactive({
   codes: [], notes: '', includeNotesInPdf: false
 })
 
+// 必填项：题解名称、解题思路、参考代码；缺任意一项都不允许保存
+function ideaPlainText(t) {
+  return (t || '').replace(/<[^>]*>/g, '').replace(/&nbsp;/g, ' ').trim()
+}
+const hasIdea = computed(() => !!ideaPlainText(form.ideaMd))
+const hasCode = computed(() => (form.codes || []).some((c) => (c.code || '').trim()))
+const missingFields = computed(() => {
+  const out = []
+  if (!(form.title || '').trim()) out.push('题解名称')
+  if (!hasIdea.value) out.push('解题思路')
+  if (!hasCode.value) out.push('参考代码')
+  return out
+})
+const saveBlocked = ref(false)
+
 let loadingForm = false
 let dirty = false
 let saveTimer = null
@@ -80,6 +95,7 @@ function loadDraft() {
   tagInput.value = ''
   tagEditOpen.value = false
   savedText.value = '尚未保存'
+  saveBlocked.value = false
   dirty = false
   nextTick(() => { loadingForm = false })
 }
@@ -112,6 +128,7 @@ function loadForm(sol) {
   tagEditOpen.value = false
   const stamp = sol.updatedAt || problem.value?.updatedAt
   savedText.value = stamp ? `已自动保存 ${pad2(new Date(stamp).getHours())}:${pad2(new Date(stamp).getMinutes())}` : '尚未保存'
+  saveBlocked.value = false
   dirty = false
   nextTick(() => { loadingForm = false })
 }
@@ -132,18 +149,11 @@ watch(
 watch(form, () => {
   if (loadingForm) return
   dirty = true
+  saveBlocked.value = false
   savedText.value = '正在保存…'
   clearTimeout(saveTimer)
   saveTimer = setTimeout(() => { persistNow() }, 650)
 }, { deep: true })
-
-function hasDraftContent() {
-  return !!(
-    form.ideaMd.trim() || form.notes.trim() || form.timeComplexity.trim() || form.spaceComplexity.trim() ||
-    form.tags.length || form.codes.some((c) => (c.code || '').trim()) ||
-    (form.title.trim() && form.title.trim() !== draftDefaultTitle())
-  )
-}
 
 function buildPayload() {
   const sol = activeSolution.value
@@ -163,17 +173,19 @@ async function persistNow() {
   clearTimeout(saveTimer)
   if (!problem.value) return 'noop'
   if (!dirty) return 'noop'
+  // 必填项未填完：不保存、不新建记录
+  if (missingFields.value.length) {
+    saveBlocked.value = true
+    savedText.value = `尚未保存：请填写${missingFields.value.join('、')}`
+    return 'invalid'
+  }
   saving.value = true
   try {
     const payload = buildPayload()
     const sol = activeSolution.value
+    saveBlocked.value = false
     if (!sol) {
-      // 草稿：什么都没写就不落库，避免留下一份空题解
-      if (!hasDraftContent()) {
-        dirty = false
-        savedText.value = '尚未保存'
-        return 'empty'
-      }
+      // 草稿：必填项齐全才落库，避免留下一份空题解
       const created = await addSolution(problem.value.id, payload)
       activeIdx.value = solutionsOf(problem.value.id).findIndex((s) => s.id === created.id)
       draft.value = false
@@ -188,6 +200,8 @@ async function persistNow() {
     savedText.value = `已自动保存 ${pad2(d.getHours())}:${pad2(d.getMinutes())}`
     return 'saved'
   } catch (e) {
+    saveBlocked.value = true
+    savedText.value = '保存失败，请重试'
     toast('保存失败：' + (e.message || e), 'error')
     return 'error'
   } finally {
@@ -196,9 +210,14 @@ async function persistNow() {
 }
 
 async function manualSave() {
+  if (missingFields.value.length) {
+    saveBlocked.value = true
+    savedText.value = `尚未保存：请填写${missingFields.value.join('、')}`
+    toast(`无法保存，请先填写：${missingFields.value.join('、')}`, 'error')
+    return
+  }
   dirty = true
   const r = await persistNow()
-  if (r === 'empty') { toast('还没有填写题解内容，未保存', 'info'); return }
   if (r === 'saved') toast('题解已保存')
 }
 
@@ -345,8 +364,9 @@ onBeforeUnmount(() => {
         <span class="crumb-cur ellipsis">{{ problem.ojId ? problem.ojId + ' · ' : '' }}{{ stmtTitle }}</span>
       </div>
       <div class="row sub-actions">
-        <span class="saved-tip">
+        <span class="saved-tip" :class="{ blocked: saveBlocked }">
           <span v-if="saving" class="spin" style="width: 12px; height: 12px"></span>
+          <Icon v-else-if="saveBlocked" name="alert" :size="15" />
           <Icon v-else name="check-circle" :size="15" />
           {{ savedText }}
         </span>
@@ -469,7 +489,8 @@ onBeforeUnmount(() => {
           <div v-if="activeSolution || isDraft" class="sol-body">
             <!-- 标题 + 操作 -->
             <div class="sol-head">
-              <input v-model="form.title" class="title-input grow" placeholder="给这个解法起个名字，如：解法 2 · 前缀和优化" />
+              <input v-model="form.title" class="title-input grow" :class="{ invalid: !form.title.trim() }" placeholder="给这个解法起个名字（必填），如：解法 2 · 前缀和优化" aria-required="true" />
+              <span v-if="!form.title.trim()" class="req-tip"><Icon name="alert" :size="13" /> 请填写题解名称</span>
               <div v-if="activeSolution" class="row sol-head-actions">
                 <button class="btn btn-sm del-sol-btn" type="button" @click="askDeleteSolution"><Icon name="trash" :size="14" /> 删除解法</button>
                 <div class="menu-wrap">
@@ -498,8 +519,9 @@ onBeforeUnmount(() => {
 
             <!-- 思路编辑 -->
             <div class="sec-row">
-              <div class="sec-title"><span class="sec-bar"></span> 解题思路</div>
+              <div class="sec-title"><span class="sec-bar"></span> 解题思路 <span class="req">*</span></div>
               <div class="sec-right">
+                <span v-if="!hasIdea" class="req-tip"><Icon name="alert" :size="13" /> 请填写解题思路</span>
                 <span class="muted char-count">{{ countChars(form.ideaMd) }} 字</span>
                 <div class="seg">
                   <button type="button" :class="{ on: editorMode === 'markdown' }" @click="setMode('markdown')"><Icon name="hash" :size="14" /> Markdown</button>
@@ -527,8 +549,11 @@ onBeforeUnmount(() => {
 
             <!-- 参考代码 -->
             <div class="sec-row">
-              <div class="sec-title"><span class="sec-bar"></span> 参考代码</div>
-              <button class="btn btn-sm btn-soft" type="button" @click="addCode"><Icon name="plus" :size="14" /> 添加代码块</button>
+              <div class="sec-title"><span class="sec-bar"></span> 参考代码 <span class="req">*</span></div>
+              <div class="row" style="gap: 10px">
+                <span v-if="!hasCode" class="req-tip"><Icon name="alert" :size="13" /> 请填写参考代码</span>
+                <button class="btn btn-sm btn-soft" type="button" @click="addCode"><Icon name="plus" :size="14" /> 添加代码块</button>
+              </div>
             </div>
             <div v-for="(c, ci) in form.codes" :key="c.id" class="code-card">
               <div class="code-head">
@@ -591,6 +616,8 @@ onBeforeUnmount(() => {
 .sub-actions { gap: 10px; }
 .saved-tip { display: inline-flex; align-items: center; gap: 5px; font-size: 12.5px; color: var(--ink-2); margin-right: 6px; white-space: nowrap; }
 .saved-tip .ic { color: var(--green); }
+.saved-tip.blocked { color: #B54708; }
+.saved-tip.blocked .ic { color: #D97706; }
 
 .edit-layout { display: grid; grid-template-columns: minmax(340px, 0.82fr) minmax(0, 1.18fr); gap: 20px; align-items: start; }
 
@@ -655,6 +682,10 @@ onBeforeUnmount(() => {
 }
 .title-input:hover { background: #F7F9FD; }
 .title-input:focus { background: #fff; border-color: var(--primary); box-shadow: 0 0 0 3px rgba(61, 99, 245, .12); }
+.title-input.invalid { border-color: #F0B8B2; background: #FFF8F7; }
+.req { color: var(--red); font-weight: 800; margin-left: 1px; }
+.req-tip { display: inline-flex; align-items: center; gap: 4px; flex: none; font-size: 12px; font-weight: 600; color: #B54708; white-space: nowrap; }
+.req-tip .ic { color: #D97706; }
 .menu-wrap { position: relative; }
 .sol-head-actions { gap: 4px; flex: none; }
 .del-sol-btn { color: var(--red); border-color: #F6D2CE; background: #FFF8F7; white-space: nowrap; }
