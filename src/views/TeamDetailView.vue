@@ -52,8 +52,10 @@ function renderMd(text) {
   try { return renderMarkdown(String(text)) } catch { return plainText(text, 4000) }
 }
 
-function ojTrainingUrl(t) { return `https://code.xdf.cn/oj/training/${t.id}/` }
 function ojContestUrl(c) { return `https://code.xdf.cn/oj/contest/${c.id}/` }
+function openTraining(t) {
+  router.push({ name: 'teamTraining', params: { gid: gid.value, tid: t.id } })
+}
 function ojProblemUrl(p) {
   const pid = p.problemId || p.pid || p.id
   return `https://code.xdf.cn/oj/group/${gid.value}/problem/${encodeURIComponent(pid)}`
@@ -151,6 +153,11 @@ async function loadDetail() {
     access.value = r.access !== false
     avatarFailed.value = false
     loadCounts()
+    const qTab = String(route.query.tab || '')
+    if (qTab && ['members', 'announcements', 'problems', 'trainings', 'contests'].includes(qTab)) {
+      activeTab.value = qTab
+      if (!loadedOnce[qTab]) loadTab(qTab, 1)
+    }
   } catch (e) {
     error.value = e.message || '读取团队信息失败'
   } finally {
@@ -176,6 +183,13 @@ watch(() => ojAuth.loggedIn, (v) => {
 
 watch(gid, (v, old) => {
   if (v && v !== old && ojAuth.loggedIn) loadDetail()
+})
+
+watch(() => route.query.tab, (v) => {
+  if (!team.value) return
+  const tab = String(v || '')
+  if (!tab || tab === 'home') { activeTab.value = 'home'; return }
+  if (['members', 'announcements', 'problems', 'trainings', 'contests'].includes(tab)) switchTab(tab)
 })
 </script>
 
@@ -365,7 +379,16 @@ watch(gid, (v, old) => {
             <p>这个团队还没有发布训练题单。</p>
           </div>
           <div v-else class="td-trainings" :class="{ dim: tabLoading[activeTab] }">
-            <article v-for="t in lists.trainings" :key="t.id" class="td-training">
+            <article
+              v-for="t in lists.trainings"
+              :key="t.id"
+              class="td-training clickable"
+              role="link"
+              tabindex="0"
+              :title="'进入团队训练：' + (t.title || '未命名训练')"
+              @click="openTraining(t)"
+              @keydown.enter.prevent="openTraining(t)"
+            >
               <div class="td-training-main">
                 <div class="td-training-title-row">
                   <h3>{{ t.title || '未命名训练' }}</h3>
@@ -379,7 +402,7 @@ watch(gid, (v, old) => {
                   <span v-if="t.gmtModified"><Icon name="clock" :size="13" /> {{ fmtDateTime(t.gmtModified) }}</span>
                 </div>
               </div>
-              <a class="td-ext-btn" :href="ojTrainingUrl(t)" target="_blank" rel="noopener">去训练 <Icon name="arrow-right" :size="14" /></a>
+              <button class="td-ext-btn" type="button" @click.stop="openTraining(t)">进入训练 <Icon name="arrow-right" :size="14" /></button>
             </article>
           </div>
         </template>
@@ -577,6 +600,8 @@ watch(gid, (v, old) => {
 .td-trainings, .td-contests { display: flex; flex-direction: column; gap: 10px; }
 .td-training, .td-contest { display: flex; align-items: center; gap: 16px; padding: 14px 16px; border: 1px solid #e9eef6; border-radius: 14px; background: #fcfdff; transition: border-color .15s, box-shadow .15s; }
 .td-training:hover, .td-contest:hover { border-color: #cfdef7; box-shadow: 0 6px 18px rgba(38, 72, 140, .07); }
+.td-training.clickable { cursor: pointer; }
+.td-training.clickable:focus-visible { outline: 2px solid #2f6bff; outline-offset: 2px; }
 .td-training-main, .td-contest-main { flex: 1; min-width: 0; }
 .td-training-title-row, .td-contest-title-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 4px; }
 .td-training h3, .td-contest h3 { margin: 0; font-size: 14.5px; font-weight: 800; color: #1c2b45; line-height: 1.45; }
@@ -584,7 +609,7 @@ watch(gid, (v, old) => {
 .td-training-desc { margin: 2px 0 8px; font-size: 12.5px; line-height: 1.65; color: #6e7d93; }
 .td-training-meta { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; font-size: 12px; color: #8996aa; }
 .td-training-meta span { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
-.td-ext-btn { display: inline-flex; align-items: center; gap: 4px; flex-shrink: 0; font-size: 12.5px; font-weight: 700; color: #2f6bff; text-decoration: none; padding: 7px 12px; border-radius: 9px; background: #eef4ff; white-space: nowrap; }
+.td-ext-btn { display: inline-flex; align-items: center; gap: 4px; flex-shrink: 0; font-size: 12.5px; font-weight: 700; color: #2f6bff; text-decoration: none; padding: 7px 12px; border-radius: 9px; background: #eef4ff; white-space: nowrap; border: none; cursor: pointer; font-family: inherit; }
 .td-ext-btn:hover { background: #e2edff; }
 .td-cstatus { font-size: 11.5px; font-weight: 700; padding: 2px 8px; border-radius: 6px; white-space: nowrap; }
 .td-cstatus.ended { background: #f0f3f8; color: #7c8aa0; }

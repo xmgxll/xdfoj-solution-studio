@@ -81,10 +81,15 @@ function markExpired(message) {
   if (message) ojAuth.error = message
 }
 
-async function teamGet(path) {
+async function teamGet(path, { method = 'GET', body } = {}) {
   let res
   try {
-    res = await fetch(path, { cache: 'no-store' })
+    res = await fetch(path, {
+      method,
+      cache: 'no-store',
+      headers: body !== undefined ? { 'Content-Type': 'application/json' } : undefined,
+      body: body !== undefined ? JSON.stringify(body) : undefined
+    })
   } catch {
     throw new Error('无法连接本地服务（127.0.0.1:3789），请确认题解工坊服务正在运行')
   }
@@ -96,7 +101,12 @@ async function teamGet(path) {
     err.code = 'NEED_LOGIN'
     throw err
   }
-  if (!data.ok) throw new Error(data.error || '读取团队信息失败')
+  if (!data.ok) {
+    const err = new Error(data.error || '读取团队信息失败')
+    err.code = data.code || ''
+    err.status = res.status
+    throw err
+  }
   return data
 }
 
@@ -107,6 +117,22 @@ export const fetchTeamAnnouncements = (gid, page = 1, limit = 5) => teamGet(`/ap
 export const fetchTeamProblems = (gid, page = 1, limit = 20) => teamGet(`/api/oj/teams/${encodeURIComponent(gid)}/problems?page=${page}&limit=${limit}`)
 export const fetchTeamTrainings = (gid, page = 1, limit = 10) => teamGet(`/api/oj/teams/${encodeURIComponent(gid)}/trainings?page=${page}&limit=${limit}`)
 export const fetchTeamContests = (gid, page = 1, limit = 10) => teamGet(`/api/oj/teams/${encodeURIComponent(gid)}/contests?page=${page}&limit=${limit}`)
+
+/* -------- 团队训练：详情 / 训练密码验证 / 训练题目 -------- */
+export const fetchTraining = (tid) => teamGet(`/api/oj/trainings/${encodeURIComponent(tid)}`)
+export const registerTraining = (tid, password) => teamGet(`/api/oj/trainings/${encodeURIComponent(tid)}/register`, {
+  method: 'POST',
+  body: { password: String(password ?? '') }
+})
+export const fetchTrainingProblems = (tid) => teamGet(`/api/oj/trainings/${encodeURIComponent(tid)}/problems`)
+
+/** 训练权限中文名（OJ 返回 Public / Protected / Private） */
+export function trainingAuthInfo(auth) {
+  const s = String(auth || '').toLowerCase()
+  if (s === 'private') return { label: '私有训练', cls: 't-private' }
+  if (s === 'protected') return { label: '保护训练', cls: 't-protected' }
+  return { label: '公开训练', cls: 't-public' }
+}
 
 export const TEAM_TYPES = {
   1: { label: '公开团队', short: '公开' },

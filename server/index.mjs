@@ -846,13 +846,104 @@ async function handleTeamProxy(req, res, url, pathname) {
   }
 }
 
+/* -------- 团队训练：详情、训练密码验证（报名）与训练题目 -------- */
+
+function normalizeTrainingDetail(d, tid) {
+  return {
+    id: Number(d?.id) || tid,
+    title: d?.title || '',
+    description: d?.description || '',
+    author: d?.author || '',
+    username: d?.username || '',
+    nickname: d?.nickname || '',
+    auth: d?.auth || 'Public',
+    categoryName: d?.categoryName || '',
+    categoryColor: d?.categoryColor || '',
+    rank: d?.rank ?? null,
+    problemCount: Number(d?.problemCount) || 0,
+    acCount: Number(d?.acCount) || 0,
+    gid: Number(d?.gid) || 0,
+    gmtModified: d?.gmtModified || d?.gmtCreate || ''
+  }
+}
+
+function isPrivateTraining(training) {
+  return String(training?.auth || '').toLowerCase() === 'private'
+}
+
+/** 团队训练代理：GET 详情 / GET 题目（需已通过密码验证） / POST register（提交训练密码） */
+async function handleTrainingProxy(req, res, url, pathname) {
+  const session = await readOjSession()
+  if (!session?.token) return sendJson(res, 401, { ok: false, code: 'NEED_LOGIN', error: '请先使用新东方 OJ 教师登录' })
+  const exp = jwtExpMs(session.token)
+  if (exp && exp < Date.now()) return sendJson(res, 401, { ok: false, code: 'NEED_LOGIN', error: '新东方 OJ 教师登录已过期，请重新登录' })
+  const cfg = await readConfig()
+  const m = pathname.match(/^\/api\/oj\/trainings\/(\d+)(?:\/(register|problems))?$/)
+  if (!m) return sendJson(res, 404, { ok: false, error: '接口不存在' })
+  const tid = Number(m[1])
+  const action = m[2] || ''
+  try {
+    if (!action && req.method === 'GET') {
+      const [detail, access] = await Promise.all([
+        ojApi(cfg, session.token, '/get-training-detail', { params: { tid } }),
+        ojApi(cfg, session.token, '/get-training-access', { params: { tid } }).catch(() => null)
+      ])
+      if (!detail || typeof detail !== 'object') return sendJson(res, 404, { ok: false, error: '训练不存在或无权查看' })
+      const training = normalizeTrainingDetail(detail, tid)
+      const accessOk = !isPrivateTraining(training) || access?.access === true
+      return sendJson(res, 200, { ok: true, training, access: accessOk })
+    }
+    if (action === 'register' && req.method === 'POST') {
+      const body = await readBody(req)
+      const password = String(body.password ?? '')
+      if (!password.trim()) return sendJson(res, 400, { ok: false, code: 'TRAINING_PASSWORD', error: '请输入团队训练密码' })
+      try {
+        await ojApi(cfg, session.token, '/register-training', { method: 'POST', body: { tid: String(tid), password } })
+      } catch (err) {
+        if (err.code === 'OJ_AUTH') throw err
+        return sendJson(res, 400, { ok: false, code: 'TRAINING_PASSWORD', error: err.message || '训练密码验证失败' })
+      }
+      return sendJson(res, 200, { ok: true, access: true })
+    }
+    if (action === 'problems' && req.method === 'GET') {
+      const [detail, access] = await Promise.all([
+        ojApi(cfg, session.token, '/get-training-detail', { params: { tid } }),
+        ojApi(cfg, session.token, '/get-training-access', { params: { tid } }).catch(() => null)
+      ])
+      if (!detail || typeof detail !== 'object') return sendJson(res, 404, { ok: false, error: '训练不存在或无权查看' })
+      const training = normalizeTrainingDetail(detail, tid)
+      if (isPrivateTraining(training) && access?.access !== true) {
+        return sendJson(res, 403, { ok: false, code: 'TRAINING_LOCKED', error: '该训练已加密，请输入团队训练密码后查看题目' })
+      }
+      const data = await ojApi(cfg, session.token, '/get-training-problem-list', { params: { tid } })
+      const rawList = Array.isArray(data) ? data
+        : (Array.isArray(data?.records) ? data.records : (Array.isArray(data?.problemList?.records) ? data.problemList.records : []))
+      const records = rawList.map((x, i) => ({
+        order: i + 1,
+        pid: x.pid ?? x.id ?? i + 1,
+        problemId: String(x.problemId || x.displayId || '').trim(),
+        title: x.title || '',
+        difficulty: mapDifficulty(x.difficulty),
+        tags: (Array.isArray(x.tags) ? x.tags : []).map((t) => (typeof t === 'string' ? t : (t?.name || ''))).filter(Boolean),
+        ac: Number(x.ac) || 0,
+        total: Number(x.total) || 0
+      })).filter((p) => p.problemId)
+      return sendJson(res, 200, { ok: true, total: records.length, training, records })
+    }
+    return sendJson(res, 405, { ok: false, error: '不支持的请求方法' })
+  } catch (err) {
+    const code = err.code === 'OJ_AUTH' ? 401 : 502
+    return sendJson(res, code, { ok: false, code: err.code === 'OJ_AUTH' ? 'NEED_LOGIN' : (err.code || 'OJ_ERROR'), error: err.message || String(err) })
+  }
+}
+
 /* ---------------- API routes ---------------- */
 
 async function handleApi(req, res, url) {
   const pathname = url.pathname
 
   if (pathname === '/api/health' && req.method === 'GET') {
-    return sendJson(res, 200, { ok: true, name: 'xdfoj-solution-studio', version: '1.2.0' })
+    return sendJson(res, 200, { ok: true, name: 'xdfoj-solution-studio', version: '1.3.0' })
   }
 
   /* ---------------- 新东方 OJ 教师登录 ---------------- */
@@ -889,6 +980,10 @@ async function handleApi(req, res, url) {
 
   if (pathname === '/api/oj/teams' || pathname.startsWith('/api/oj/teams/')) {
     return handleTeamProxy(req, res, url, pathname)
+  }
+
+  if (pathname === '/api/oj/trainings' || pathname.startsWith('/api/oj/trainings/')) {
+    return handleTrainingProxy(req, res, url, pathname)
   }
 
   /* ---------------- 本地硬盘数据库 /api/db/* ---------------- */

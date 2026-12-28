@@ -33,7 +33,7 @@ const connLabel = computed(() => {
 
 function navActive(key) {
   if (key === 'problems') return route.name === 'problems'
-  if (key === 'teams') return route.name === 'teams' || route.name === 'teamDetail'
+  if (key === 'teams') return route.name === 'teams' || route.name === 'teamDetail' || route.name === 'teamTraining'
   if (key === 'export') return route.name === 'export'
   if (key === 'settings') return route.name === 'settings'
   return false

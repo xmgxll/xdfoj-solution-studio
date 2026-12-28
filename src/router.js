@@ -7,6 +7,7 @@ const SettingsView = () => import('./views/SettingsView.vue')
 const PrintView = () => import('./views/PrintView.vue')
 const TeamsView = () => import('./views/TeamsView.vue')
 const TeamDetailView = () => import('./views/TeamDetailView.vue')
+const TrainingDetailView = () => import('./views/TrainingDetailView.vue')
 
 const routes = [
   { path: '/', redirect: '/problems' },
@@ -14,6 +15,7 @@ const routes = [
   { path: '/problems/:id/edit', name: 'edit', component: EditView, meta: { title: '题解编辑', nav: 'edit' } },
   { path: '/teams', name: 'teams', component: TeamsView, meta: { title: '团队' } },
   { path: '/teams/:gid', name: 'teamDetail', component: TeamDetailView, meta: { title: '团队详情' } },
+  { path: '/teams/:gid/trainings/:tid', name: 'teamTraining', component: TrainingDetailView, meta: { title: '团队训练' } },
   { path: '/export', name: 'export', component: ExportView, meta: { title: '导出中心' } },
   { path: '/data', redirect: { path: '/settings', query: { tab: 'data' } } },
   { path: '/settings', name: 'settings', component: SettingsView, meta: { title: '数据包与设置' } },
