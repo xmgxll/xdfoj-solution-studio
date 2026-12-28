@@ -88,11 +88,15 @@ function ensureProblemBlocks(p) {
   }
 }
 
+const AUTO_EXPAND_MAX = 3
 function ensureAll() {
-  for (const p of selectedProblems.value) {
-    ensureProblemBlocks(p)
-    expanded.add(p.id)
-  }
+  const list = selectedProblems.value
+  const ids = new Set(list.map((p) => p.id))
+  for (const p of list) ensureProblemBlocks(p)
+  // 取消勾选的题目不再保留展开状态
+  for (const id of Array.from(expanded)) if (!ids.has(id)) expanded.delete(id)
+  // 题目较少时默认展开方便逐项调整；超过 3 题默认收起，先看清单再按需展开
+  if (list.length <= AUTO_EXPAND_MAX) list.forEach((p) => expanded.add(p.id))
 }
 
 watch(
@@ -156,9 +160,17 @@ function toggleSolLeaf(pid, sid, key) {
   const sb = blocks[pid]?.solutions?.[sid]
   if (sb) sb[key] = !sb[key]
 }
+const allExpanded = computed(() => selectedProblems.value.length > 0 && selectedProblems.value.every((p) => expanded.has(p.id)))
 function toggleExpand(pid) {
   if (expanded.has(pid)) expanded.delete(pid)
   else expanded.add(pid)
+}
+function toggleExpandAll() {
+  if (allExpanded.value) {
+    expanded.clear()
+  } else {
+    for (const p of selectedProblems.value) expanded.add(p.id)
+  }
 }
 function selectAllBlocks() {
   for (const p of selectedProblems.value) {
@@ -456,6 +468,8 @@ onBeforeUnmount(() => {
             <div class="card-sub">点题号展开 · 勾选父项全选</div>
           </div>
           <div class="row tree-tools">
+            <button class="link-btn" type="button" @click="toggleExpandAll">{{ allExpanded ? '收起全部' : '展开全部' }}</button>
+            <span class="muted">·</span>
             <button class="link-btn" type="button" @click="selectAllBlocks">全选</button>
             <span class="muted">·</span>
             <button class="link-btn" type="button" @click="clearAllBlocks">清空</button>
@@ -606,16 +620,16 @@ onBeforeUnmount(() => {
 .export-layout { display: grid; grid-template-columns: minmax(420px, 0.88fr) minmax(0, 1.12fr); gap: 18px; align-items: start; }
 
 /* 左树 */
-.tree-card { display: flex; flex-direction: column; overflow: hidden; }
-.tree-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 16px 18px 10px; }
+.tree-card { position: sticky; top: 82px; display: flex; flex-direction: column; overflow: hidden; max-height: calc(100vh - 104px); }
+.tree-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 16px 18px 10px; flex: none; }
 .tree-tools { padding-top: 2px; white-space: nowrap; }
 .link-btn { border: 0; background: transparent; padding: 0; color: var(--primary); font-weight: 700; font-size: 12.5px; }
 .link-btn:hover { text-decoration: underline; }
-.tree-controls { display: flex; align-items: flex-end; gap: 10px; padding: 4px 18px 14px; border-bottom: 1px solid var(--line-2); }
+.tree-controls { display: flex; align-items: flex-end; gap: 10px; padding: 4px 18px 14px; border-bottom: 1px solid var(--line-2); flex: none; }
 .layout-btn { height: 38px; flex: none; }
-.tree-body { padding: 10px 12px 8px; max-height: 640px; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; }
+.tree-body { flex: 1 1 auto; min-height: 180px; padding: 10px 12px 8px; overflow-y: auto; overscroll-behavior: contain; display: flex; flex-direction: column; gap: 8px; }
 
-.tree-prob { border: 1px solid var(--line); border-radius: 13px; background: #fff; overflow: hidden; transition: border-color .15s; }
+.tree-prob { flex: none; border: 1px solid var(--line); border-radius: 13px; background: #fff; overflow: hidden; transition: border-color .15s; }
 .tree-prob:hover { border-color: #CFDAF3; }
 .tp-head { display: flex; align-items: center; gap: 10px; padding: 10px 12px; background: #FAFBFE; }
 .tp-toggle { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; border: 0; background: transparent; padding: 0; text-align: left; }
@@ -638,7 +652,7 @@ onBeforeUnmount(() => {
 .sol-badge { height: 21px; font-size: 11px; padding: 0 7px; background: #fff; color: var(--ink-2); }
 .no-sol { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--ink-3); padding: 4px 0 2px 54px; }
 
-.tree-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 11px 18px; border-top: 1px solid var(--line-2); background: #FAFBFD; font-size: 12.5px; color: var(--ink-2); flex-wrap: wrap; }
+.tree-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 11px 18px; border-top: 1px solid var(--line-2); background: #FAFBFD; font-size: 12.5px; color: var(--ink-2); flex-wrap: wrap; flex: none; }
 .tree-foot span:first-child { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; }
 
 /* 右预览 */
@@ -652,9 +666,11 @@ onBeforeUnmount(() => {
 @media (max-width: 1180px) {
   .export-layout { grid-template-columns: 1fr; }
   .preview-card { position: static; height: 760px; }
+  .tree-card { position: static; max-height: none; }
+  .tree-body { max-height: 560px; }
 }
 @media (max-width: 720px) {
   .steps-meta { margin-left: 0; }
-  .tree-body { max-height: none; }
+  .tree-body { max-height: 480px; }
 }
 </style>
