@@ -39,17 +39,17 @@ export async function loadOjAuth() {
     try {
       res = await fetch('/api/oj/auth', { cache: 'no-store' })
     } catch {
-      throw new Error('本地服务未启动（请运行 npm start）')
+      throw new Error('本地服务未启动，请先运行 npm start')
     }
     const data = await readJson(res)
-    if (!data) throw new Error('本地服务暂不可用')
+    if (!data) throw new Error('本地服务没响应')
     applyAuth(data)
     return data
   } catch (e) {
     ojAuth.loaded = true
     ojAuth.loggedIn = false
     ojAuth.expired = false
-    ojAuth.error = e.message || '读取教师登录态失败'
+    ojAuth.error = e.message || '读取登录态失败'
     return null
   } finally {
     ojAuth.loading = false
@@ -73,7 +73,7 @@ async function postAuth(path, body) {
       body: JSON.stringify(body || {})
     })
   } catch {
-    throw new Error('本地服务未启动（请运行 npm start）')
+    throw new Error('本地服务未启动，请先运行 npm start')
   }
   const data = await readJson(res)
   if (!res.ok || !data || data.ok === false) throw new Error(data?.error || `请求失败（HTTP ${res.status}）`)
@@ -113,13 +113,13 @@ async function teamGet(path, { method = 'GET', body } = {}) {
       body: body !== undefined ? JSON.stringify(body) : undefined
     })
   } catch {
-    throw new Error('无法连接本地服务（127.0.0.1:3789），请确认题解工坊服务正在运行')
+    throw new Error('本地服务未启动，请先运行 npm start')
   }
   const data = await readJson(res)
-  if (!data) throw new Error(`读取团队信息失败（HTTP ${res.status}）`)
+  if (!data) throw new Error(`读取团队失败（HTTP ${res.status}）`)
   if (res.status === 401 || data.code === 'NEED_LOGIN') {
     markExpired(data.error)
-    const err = new Error(data.error || '新东方 OJ 教师登录已失效，请重新登录')
+    const err = new Error(data.error || '教师登录已过期，请重新登录')
     err.code = 'NEED_LOGIN'
     throw err
   }

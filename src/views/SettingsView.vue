@@ -152,7 +152,7 @@ async function refreshAuth() {
   try {
     await loginOjFromBrowser()
     avatarFailed.value = false
-    toast('已重新读取教师登录态')
+    toast('已重新读取')
   } catch (e) {
     toast(e.message || '读取失败', 'error')
   } finally {
@@ -356,7 +356,6 @@ onMounted(async () => {
               <h2 class="acc-title">教师账号</h2>
               <span class="acc-badge">已登录</span>
             </div>
-            <div class="acc-sub">新东方 OJ 教师账号 · 接口自动授权</div>
           </div>
         </div>
 
@@ -368,7 +367,6 @@ onMounted(async () => {
               <div class="acc-name">{{ authName }} <span class="acc-role">教师</span></div>
               <div class="acc-school">{{ authSchool }}</div>
             </div>
-            <div class="acc-hero-tag">XDFOJ · TEACHER</div>
           </div>
 
           <div class="acc-meta">
@@ -382,7 +380,7 @@ onMounted(async () => {
             <button class="acc-btn acc-btn-refresh" type="button" :disabled="reauthBusy" @click="refreshAuth">
               <span v-if="reauthBusy" class="spin"></span>
               <svg v-else width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>
-              {{ reauthBusy ? '正在读取…' : '重新读取登录态' }}
+              {{ reauthBusy ? '正在读取…' : '重新读取' }}
             </button>
             <button class="acc-btn acc-btn-danger" type="button" @click="showLogout = true">
               <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="m16 17 5-5-5-5"/><path d="M21 12H9"/></svg>
@@ -392,7 +390,7 @@ onMounted(async () => {
 
           <div class="acc-note">
             <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></svg>
-            登录态只保存在本机，令牌不返回浏览器
+            登录态只存本机
           </div>
         </div>
       </section>
@@ -428,7 +426,7 @@ onMounted(async () => {
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="m16 17 5-5-5-5"/><path d="M21 12H9"/></svg>
           </div>
           <h3 id="logout-title">退出登录？</h3>
-          <p>退出后无法访问题库、团队与接口，再次进入需重新读取新东方教师登录态。</p>
+          <p>退出后无法使用题库、团队与接口，需重新读取教师登录态。</p>
           <p class="logout-sub">本机题库与题解不受影响。</p>
           <div class="logout-actions">
             <button class="logout-cancel" type="button" :disabled="logoutBusy" @click="showLogout = false">取消</button>
@@ -508,12 +506,11 @@ onMounted(async () => {
 
 /* ============ 教师账号 ============ */
 .acc-card { display: flex; flex-direction: column; }
-.acc-head { display: flex; gap: 13px; align-items: flex-start; padding: 20px 22px 14px; }
+.acc-head { display: flex; gap: 13px; align-items: center; padding: 20px 22px 14px; }
 .acc-ic { width: 42px; height: 42px; border-radius: 12px; background: var(--green-bg); color: var(--green); display: flex; align-items: center; justify-content: center; flex: none; }
 .acc-title-row { display: flex; align-items: center; gap: 8px; }
 .acc-title { margin: 0; font-size: 16.5px; font-weight: 800; letter-spacing: -.1px; line-height: 1.35; }
 .acc-badge { display: inline-flex; align-items: center; height: 20px; padding: 0 8px; border-radius: 999px; background: var(--green-bg); color: #0E8A52; font-size: 11.5px; font-weight: 700; }
-.acc-sub { font-size: 12.5px; color: var(--ink-3); margin-top: 3px; line-height: 1.5; }
 .acc-body { padding: 4px 22px 22px; display: flex; flex-direction: column; gap: 14px; }
 
 .acc-hero {
@@ -526,7 +523,6 @@ onMounted(async () => {
 .acc-name { display: flex; align-items: center; gap: 8px; font-size: 18px; font-weight: 800; line-height: 1.3; letter-spacing: .2px; }
 .acc-role { display: inline-flex; align-items: center; height: 20px; padding: 0 7px; border-radius: 6px; border: 1px solid rgba(255, 255, 255, .22); background: rgba(255, 255, 255, .10); font-size: 10.5px; font-weight: 700; color: rgba(255, 255, 255, .9); letter-spacing: .3px; }
 .acc-school { font-size: 12.5px; color: rgba(255, 255, 255, .72); margin-top: 3px; line-height: 1.4; }
-.acc-hero-tag { position: absolute; right: 16px; top: 15px; font-family: var(--mono); font-size: 9.5px; letter-spacing: 1.3px; color: rgba(255, 255, 255, .34); white-space: nowrap; }
 
 .acc-meta { display: grid; grid-template-columns: 1fr 1fr; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; background: #FAFBFD; }
 .acc-meta > div { padding: 11px 14px; min-width: 0; }
@@ -555,7 +551,7 @@ onMounted(async () => {
 
 /* ============ 退出登录确认 ============ */
 .logout-mask { position: fixed; inset: 0; z-index: 1200; background: rgba(15, 23, 42, .45); display: flex; align-items: center; justify-content: center; padding: 24px; }
-.logout-dialog { width: 432px; max-width: 100%; background: #fff; border-radius: 18px; padding: 26px 26px 22px; box-shadow: 0 24px 64px rgba(15, 23, 42, .24); }
+.logout-dialog { width: 432px; max-width: 100%; background: #fff; border-radius: 16px; padding: 24px 24px 20px; box-shadow: 0 12px 32px rgba(15, 23, 42, .18); }
 .logout-ic { width: 44px; height: 44px; border-radius: 13px; background: var(--red-bg); color: #D8453B; display: flex; align-items: center; justify-content: center; margin-bottom: 16px; }
 .logout-dialog h3 { margin: 0 0 8px; font-size: 19px; font-weight: 800; letter-spacing: -.1px; color: var(--ink); }
 .logout-dialog p { margin: 0; font-size: 13.5px; line-height: 1.75; color: var(--ink-2); }
@@ -595,6 +591,5 @@ onMounted(async () => {
   .acc-meta > div:nth-child(odd) { border-right: 0; }
   .acc-meta > div:nth-child(-n+3) { border-bottom: 1px solid var(--line-2); }
   .acc-actions { flex-direction: column; }
-  .acc-hero-tag { display: none; }
 }
 </style>

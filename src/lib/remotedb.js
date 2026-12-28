@@ -6,10 +6,10 @@ async function parse(res) {
   const text = await res.text()
   let data = null
   if (text) {
-    try { data = JSON.parse(text) } catch { throw new Error('本地服务返回了非 JSON 内容，请确认已通过 npm start 启动') }
+    try { data = JSON.parse(text) } catch { throw new Error('本地服务返回异常，请确认已运行 npm start') }
   }
   if (res.status === 401 || data?.code === 'NEED_LOGIN') {
-    const msg = data?.error || '教师登录已失效，请重新登录'
+    const msg = data?.error || '登录已过期，请重新登录'
     markOjExpired(msg)
     const err = new Error(msg)
     err.code = 'NEED_LOGIN'

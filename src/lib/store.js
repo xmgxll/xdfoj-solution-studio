@@ -187,7 +187,7 @@ export async function loadAll() {
   } catch (e) {
     console.error('[store] 本地数据库加载失败', e)
     state.ready = true
-    toast('本地数据加载失败：' + (e.message || e) + '（请确认已通过 npm start 启动本地服务）', 'error', 5000)
+    toast('本地数据加载失败：' + (e.message || e), 'error', 5000)
   }
 }
 

@@ -12,11 +12,11 @@ async function jsonFetch(url, options = {}) {
   try {
     data = text ? JSON.parse(text) : null
   } catch {
-    throw new Error('本地服务返回了非 JSON 内容，请确认已通过 npm start 启动')
+    throw new Error('本地服务返回异常，请确认已运行 npm start')
   }
-  if (!data) throw new Error('本地服务无响应')
+  if (!data) throw new Error('本地服务没响应')
   if (res.status === 401 || data.code === 'NEED_LOGIN') {
-    const msg = data.error || '教师登录已失效，请重新登录'
+    const msg = data.error || '登录已过期，请重新登录'
     markOjExpired(msg)
     const err = new Error(msg)
     err.code = 'NEED_LOGIN'

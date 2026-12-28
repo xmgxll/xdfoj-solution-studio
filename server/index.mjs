@@ -541,7 +541,7 @@ async function publicOjAuthState() {
     ok: true,
     loggedIn: !expired && !nonTeacher,
     expired,
-    error: nonTeacher ? '仅支持新东方 OJ 教师账号访问' : '',
+    error: nonTeacher ? '仅教师账号可用' : '',
     user: slimOjUser(s.user) || { uid: '', username: '', nickname: '新东方 OJ 教师', avatar: '', school: '', isTeacher: '1', email: '', realname: '', titleName: '', titleColor: '' },
     loginAt: s.loginAt || '',
     method: s.method || 'browser',
@@ -555,8 +555,8 @@ async function requireTeacherSession() {
   const s = await readOjSession()
   if (!s?.token) return { ok: false, error: '请先登录新东方 OJ 教师账号' }
   const exp = jwtExpMs(s.token)
-  if (exp && exp < Date.now()) return { ok: false, error: '新东方 OJ 教师登录已过期，请重新登录' }
-  if (s.user && String(s.user.isTeacher ?? '1') !== '1') return { ok: false, error: '仅支持新东方 OJ 教师账号访问' }
+  if (exp && exp < Date.now()) return { ok: false, error: '教师登录已过期，请重新登录' }
+  if (s.user && String(s.user.isTeacher ?? '1') !== '1') return { ok: false, error: '仅教师账号可用' }
   return { ok: true, session: s }
 }
 
@@ -671,7 +671,7 @@ async function readXdfBrowserStorage(lsDir) {
 /** 一键读取本机浏览器中新东方 OJ 的教师登录态，校验令牌有效后保存到本机 */
 async function importTeacherSessionFromBrowser(cfg) {
   const profiles = await listBrowserProfiles()
-  if (!profiles.length) throw new Error('未找到本机 Edge / Chrome 的浏览器数据；请先在浏览器中新东方 OJ 完成教师登录，或使用下方令牌登录')
+  if (!profiles.length) throw new Error('没找到 Edge / Chrome 浏览器数据，请先在浏览器登录新东方 OJ，或改用令牌登录')
   const tried = []
   for (const p of profiles) {
     let data = null
@@ -684,18 +684,18 @@ async function importTeacherSessionFromBrowser(cfg) {
     let user = null
     try { user = data.userInfo ? JSON.parse(data.userInfo) : null } catch { /* ignore */ }
     if (user && String(user.isTeacher ?? '') !== '1') {
-      tried.push(`${p.browser} 中检测到的是学员账号，请在新东方 OJ 使用「教师登录」`)
+      tried.push(`${p.browser} 里是学员账号，请改用教师账号登录`)
       continue
     }
     const exp = jwtExpMs(token)
     if (exp && exp < Date.now()) {
-      tried.push(`${p.browser} 中的新东方 OJ 登录已过期，请在浏览器重新登录后再试`)
+      tried.push(`${p.browser} 的新东方 OJ 登录已过期，请重新登录`)
       continue
     }
     try {
       await ojApi(cfg, token, '/get-group-list', { params: { currentPage: 1, limit: 1, onlyMine: 'true' } })
     } catch (e) {
-      tried.push(`${p.browser} 中的新东方 OJ 登录已失效（${e.message}），请在浏览器重新登录后再试`)
+      tried.push(`${p.browser} 的新东方 OJ 登录已失效，请重新登录`)
       continue
     }
     const session = {
@@ -709,15 +709,15 @@ async function importTeacherSessionFromBrowser(cfg) {
     await writeOjSession(session)
     return { session, browser: p.browser, profile: p.profile }
   }
-  throw new Error(tried[0] || '本机浏览器中没有检测到新东方 OJ 的教师登录态，请先在浏览器打开 code.xdf.cn 完成教师登录')
+  throw new Error(tried[0] || '浏览器里没检测到教师登录态，请先在 Edge / Chrome 登录新东方 OJ')
 }
 
 /** 手动粘贴 OJ 登录令牌（localStorage.token）的兜底登录，校验可用后保存 */
 async function importTeacherSessionByToken(cfg, rawToken) {
   const token = String(rawToken || '').trim().replace(/^Authorization\s*[:=]\s*/i, '').replace(/^Bearer\s+/i, '')
-  if (!token || token.length < 20) throw new Error('请输入新东方 OJ 的登录令牌（localStorage.token）')
+  if (!token || token.length < 20) throw new Error('请粘贴新东方 OJ 登录令牌（localStorage.token）')
   const exp = jwtExpMs(token)
-  if (exp && exp < Date.now()) throw new Error('该令牌已过期，请在新东方 OJ 重新登录后复制新令牌')
+  if (exp && exp < Date.now()) throw new Error('令牌已过期，请重新登录新东方 OJ 后再复制')
   try {
     await ojApi(cfg, token, '/get-group-list', { params: { currentPage: 1, limit: 1, onlyMine: 'true' } })
   } catch (e) {
