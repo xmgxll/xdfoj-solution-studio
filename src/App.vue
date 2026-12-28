@@ -1,7 +1,7 @@
 <script setup>
 import { computed, onMounted } from 'vue'
 import { useRoute } from 'vue-router'
-import { state, loadAll, toast } from './lib/store'
+import { state, loadAll } from './lib/store'
 import { loadServerSettings, testOjConnection } from './lib/api'
 import Icon from './components/Icon.vue'
 import ToastHost from './components/ToastHost.vue'
@@ -35,12 +35,6 @@ onMounted(async () => {
     state.connection = { ok: true, checked: true, mode: 'demo', latency: 0, message: '演示模式 · 使用内置示例题面' }
   } else if (s.token) {
     await testOjConnection()
-  }
-  if (s.autoSync && s.lastSyncAt) {
-    const diff = Date.now() - new Date(s.lastSyncAt).getTime()
-    if (diff > 24 * 3600 * 1000) {
-      setTimeout(() => toast('距上次刷新题面已超过 24 小时；进入题库会自动同步全部题面', 'info', 4500), 1200)
-    }
   }
 })
 </script>

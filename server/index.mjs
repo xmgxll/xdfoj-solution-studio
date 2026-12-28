@@ -8,14 +8,19 @@ import fsp from 'node:fs/promises'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { demoProblems } from './demo-problems.mjs'
+import { createStore } from './store.mjs'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const ROOT = path.resolve(__dirname, '..')
 const DIST = path.join(ROOT, 'dist')
 const DATA_DIR = path.join(__dirname, 'data')
 const CONFIG_FILE = path.join(DATA_DIR, 'config.json')
+// 本地硬盘数据库（题目 / 题解 / 预设 / 图片 / OJ 题目目录），不依赖浏览器 IndexedDB
+const store = createStore(path.join(DATA_DIR, 'studio'))
 const HOST = '127.0.0.1'
 const PORT = Number(process.env.PORT || 3789)
+const CATALOG_TTL_MS = 6 * 3600 * 1000
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 
 // 真实接口约定（见 XDFOJ_API接口清单.md）：
 //   Base：https://code.xdf.cn/api/oj；响应 { status: 200, data, msg }；
@@ -89,6 +94,24 @@ function readBody(req, limit = 2 * 1024 * 1024) {
         reject(new Error('请求体不是合法 JSON'))
       }
     })
+    req.on('error', reject)
+  })
+}
+
+function readRawBody(req, limit = 25 * 1024 * 1024) {
+  return new Promise((resolve, reject) => {
+    let size = 0
+    const chunks = []
+    req.on('data', (c) => {
+      size += c.length
+      if (size > limit) {
+        reject(new Error('请求体过大（图片上限 25MB）'))
+        req.destroy()
+        return
+      }
+      chunks.push(c)
+    })
+    req.on('end', () => resolve(Buffer.concat(chunks)))
     req.on('error', reject)
   })
 }
@@ -321,13 +344,215 @@ async function callRealProblemList(cfg, { keyword = '', page = 1, limit = 10, di
   }
 }
 
+/* ---------------- XDFOJ 题目目录同步（全量多页 → 本地 catalog + 题库题号登记） ---------------- */
+
+const catalogStatus = {
+  syncing: false,
+  error: '',
+  progress: { page: 0, totalPages: 0, fetched: 0, total: 0 },
+  lastAdded: 0,
+  upToDate: false,
+  startedAt: '',
+  finishedAt: ''
+}
+
+function publicCatalogStatus() {
+  const cat = store.getCatalog()
+  return {
+    ok: true,
+    syncing: !!catalogStatus.syncing,
+    error: catalogStatus.error,
+    progress: { ...catalogStatus.progress },
+    lastAdded: catalogStatus.lastAdded,
+    upToDate: !!catalogStatus.upToDate,
+    startedAt: catalogStatus.startedAt,
+    finishedAt: catalogStatus.finishedAt,
+    syncedAt: cat.syncedAt,
+    mode: cat.mode,
+    count: cat.items.length,
+    total: Number(cat.total) || cat.items.length
+  }
+}
+
+function normalizeCatalogRows(records) {
+  const out = []
+  const seen = new Set()
+  for (const r of records || []) {
+    const ojId = String(r.problemId || '').trim().toUpperCase()
+    if (!ojId || seen.has(ojId)) continue
+    seen.add(ojId)
+    out.push({ ojId, title: r.title || '', difficulty: r.difficulty || '', tags: r.tags || [], ac: r.ac ?? null, submitCount: r.submitCount ?? null })
+  }
+  return out
+}
+
+async function runCatalogSync(cfg) {
+  const startedAt = new Date().toISOString()
+  Object.assign(catalogStatus, {
+    syncing: true, error: '', lastAdded: 0, upToDate: false, startedAt, finishedAt: '',
+    progress: { page: 0, totalPages: 0, fetched: 0, total: 0 }
+  })
+  try {
+    let items = []
+    let total = 0
+    if (cfg.demoMode) {
+      items = normalizeCatalogRows(demoProblems.map((p) => ({ problemId: p.ojId, title: p.title, difficulty: p.difficulty || '', tags: p.tags || [] })))
+      total = items.length
+      catalogStatus.progress = { page: 1, totalPages: 1, fetched: items.length, total }
+      await sleep(260)
+    } else {
+      if (cfg.authType && cfg.authType !== 'none' && !cfg.token) throw new Error('请先填写 API Token')
+      const LIMIT = 500
+      const first = await callRealProblemList(cfg, { page: 1, limit: LIMIT })
+      total = first.total
+      let pages = Math.max(1, first.pages, Math.ceil((total || first.records.length) / LIMIT))
+      const pageMap = new Map([[1, first.records]])
+      let fetched = first.records.length
+      let pagesDone = 1
+      catalogStatus.progress = { page: pagesDone, totalPages: pages, fetched, total }
+      let nextPage = 2
+      const worker = async () => {
+        while (true) {
+          const p = nextPage++
+          if (p > pages) return
+          let lastErr = null
+          for (let attempt = 0; attempt < 3; attempt++) {
+            try {
+              const r = await callRealProblemList(cfg, { page: p, limit: LIMIT })
+              pageMap.set(p, r.records)
+              fetched += r.records.length
+              pagesDone++
+              catalogStatus.progress = { page: pagesDone, totalPages: pages, fetched, total }
+              if (p === 1 && r.pages > pages) pages = r.pages
+              lastErr = null
+              break
+            } catch (e) {
+              lastErr = e
+              await sleep(350 * (attempt + 1))
+            }
+          }
+          if (lastErr) throw lastErr
+        }
+      }
+      await Promise.all(Array.from({ length: Math.min(3, Math.max(1, pages - 1)) }, () => worker()))
+      const seen = new Set()
+      for (let p = 1; p <= pages; p++) {
+        for (const it of normalizeCatalogRows(pageMap.get(p) || [])) {
+          if (seen.has(it.ojId)) continue
+          seen.add(it.ojId)
+          items.push(it)
+        }
+      }
+      total = items.length
+    }
+    const syncedAt = new Date().toISOString()
+    await store.saveCatalog({ mode: cfg.demoMode ? 'demo' : 'real', syncedAt, total, items })
+    const merged = await store.mergeCatalog(items)
+    Object.assign(catalogStatus, {
+      syncing: false, lastAdded: merged.added, finishedAt: syncedAt,
+      progress: { page: catalogStatus.progress.totalPages || 1, totalPages: catalogStatus.progress.totalPages || 1, fetched: items.length, total: items.length }
+    })
+    console.log(`[catalog] synced ${items.length} problems (added ${merged.added}) mode=${cfg.demoMode ? 'demo' : 'real'}`)
+  } catch (err) {
+    Object.assign(catalogStatus, { syncing: false, error: err.message || String(err), finishedAt: new Date().toISOString() })
+    console.error('[catalog] sync failed:', err.message || err)
+  }
+}
+
+async function triggerCatalogSync(auto) {
+  if (catalogStatus.syncing) return publicCatalogStatus()
+  const cfg = await readConfig()
+  const mode = cfg.demoMode ? 'demo' : 'real'
+  const cat = store.getCatalog()
+  const fresh = cat.items.length > 0 && cat.mode === mode && cat.syncedAt && (Date.now() - new Date(cat.syncedAt).getTime() < CATALOG_TTL_MS)
+  if (auto && fresh) {
+    // 目录还在有效期内：不重复拉取，只把可能缺失的题号补登记进本地题库
+    const merged = await store.mergeCatalog(cat.items)
+    Object.assign(catalogStatus, { syncing: false, error: '', lastAdded: merged.added, upToDate: true })
+    return publicCatalogStatus()
+  }
+  Object.assign(catalogStatus, {
+    syncing: true, error: '', lastAdded: 0, upToDate: false, startedAt: new Date().toISOString(), finishedAt: '',
+    progress: { page: 0, totalPages: 0, fetched: 0, total: 0 }
+  })
+  runCatalogSync(cfg).catch((e) => Object.assign(catalogStatus, { syncing: false, error: e.message || String(e) }))
+  return publicCatalogStatus()
+}
+
 /* ---------------- API routes ---------------- */
 
 async function handleApi(req, res, url) {
   const pathname = url.pathname
 
   if (pathname === '/api/health' && req.method === 'GET') {
-    return sendJson(res, 200, { ok: true, name: 'xdfoj-solution-studio', version: '1.0.0' })
+    return sendJson(res, 200, { ok: true, name: 'xdfoj-solution-studio', version: '1.1.0' })
+  }
+
+  /* ---------------- 本地硬盘数据库 /api/db/* ---------------- */
+
+  if (pathname === '/api/db/state' && req.method === 'GET') {
+    return sendJson(res, 200, { ok: true, ...store.getState() })
+  }
+
+  if (pathname === '/api/db/info' && req.method === 'GET') {
+    try {
+      return sendJson(res, 200, { ok: true, ...(await store.stats()) })
+    } catch (err) {
+      return sendJson(res, 500, { ok: false, error: err.message || String(err) })
+    }
+  }
+
+  if (pathname === '/api/db/batch' && req.method === 'POST') {
+    try {
+      const payload = await readBody(req, 40 * 1024 * 1024)
+      const result = await store.batch(payload)
+      return sendJson(res, 200, { ok: true, result })
+    } catch (err) {
+      return sendJson(res, 400, { ok: false, error: err.message || String(err) })
+    }
+  }
+
+  if (pathname === '/api/db/asset' && req.method === 'POST') {
+    try {
+      const id = String(url.searchParams.get('id') || '')
+      const type = String(url.searchParams.get('type') || 'image/png')
+      const name = String(url.searchParams.get('name') || '')
+      const buf = await readRawBody(req)
+      if (!buf.length) return sendJson(res, 400, { ok: false, error: '图片内容为空' })
+      const asset = await store.putAsset(id, buf, type, name)
+      return sendJson(res, 200, { ok: true, asset })
+    } catch (err) {
+      return sendJson(res, 400, { ok: false, error: err.message || String(err) })
+    }
+  }
+
+  const assetMatch = pathname.match(/^\/api\/db\/assets?\/([^/]+)$/)
+  if (assetMatch && req.method === 'GET') {
+    const id = decodeURIComponent(assetMatch[1])
+    const found = await store.getAsset(id)
+    if (!found) return sendJson(res, 404, { ok: false, error: '图片不存在' })
+    res.writeHead(200, { 'Content-Type': found.meta.type || 'application/octet-stream', 'Content-Length': found.buffer.length, 'Cache-Control': 'private, max-age=31536000, immutable' })
+    return res.end(found.buffer)
+  }
+
+  /* ---------------- OJ 题目目录（全量多页） ---------------- */
+
+  if (pathname === '/api/catalog' && req.method === 'GET') {
+    const cat = store.getCatalog()
+    return sendJson(res, 200, { ...publicCatalogStatus(), items: cat.items })
+  }
+
+  if (pathname === '/api/catalog/status' && req.method === 'GET') {
+    return sendJson(res, 200, publicCatalogStatus())
+  }
+
+  if (pathname === '/api/catalog/sync' && req.method === 'POST') {
+    try {
+      const body = await readBody(req)
+      return sendJson(res, 200, await triggerCatalogSync(!!body.auto))
+    } catch (err) {
+      return sendJson(res, 500, { ok: false, error: err.message || String(err) })
+    }
   }
 
   if (pathname === '/api/settings' && req.method === 'GET') {
@@ -539,6 +764,8 @@ async function serveStatic(req, res, url) {
     res.end('Not Found')
   }
 }
+
+await store.load()
 
 const server = http.createServer(async (req, res) => {
   try {

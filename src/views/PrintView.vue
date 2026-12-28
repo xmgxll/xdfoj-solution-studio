@@ -1,10 +1,10 @@
 <script setup>
-// /print 页面：读取 localStorage 里的 printJob，从 IndexedDB 取数据，生成 A4 讲义并交给 Paged.js 分页
+// /print 页面：读取 localStorage 里的 printJob，从本地硬盘库（/api/db/state）取题目与题解，生成 A4 讲义并交给 Paged.js 分页
 // 用法：/print?preview=1（导出中心内嵌预览）/ /print?run=1（独立窗口，排版完成后自动唤起打印）
 import { onMounted } from 'vue'
 import '../styles/print.css'
 import hljs from 'highlight.js'
-import { db } from '../lib/db'
+import { loadState, assetUrl } from '../lib/remotedb'
 import { renderMarkdown, normalizeLang, langLabel } from '../lib/markdown'
 import { readLS } from '../lib/utils'
 
@@ -295,14 +295,16 @@ async function run() {
   }
 
   try {
-    // 1. 取数据
-    const allProblems = await db.problems.toArray()
+    // 1. 取数据（本地硬盘数据库，由本地服务提供）
+    const dbState = await loadState()
+    const allProblems = dbState.problems || []
+    const allSolutions = dbState.solutions || []
     const pmap = new Map(allProblems.map((p) => [p.id, p]))
     const items = []
     for (const pid of job.problemIds) {
       const p = pmap.get(pid)
       if (!p) continue
-      const sols = (await db.solutions.where('problemId').equals(pid).toArray()).sort((a, b) => (a.orderIdx ?? 0) - (b.orderIdx ?? 0))
+      const sols = allSolutions.filter((s) => s.problemId === pid).sort((a, b) => (a.orderIdx ?? 0) - (b.orderIdx ?? 0))
       items.push({ p, sols: sols.map((s, si) => ({ s, si })) })
     }
     if (!items.length) throw new Error('所选题目在本地数据库中已不存在，请回到导出中心重新选择')
@@ -325,17 +327,14 @@ async function run() {
       }
     }))
 
-    // 2. 资源地址（asset://id → blob URL）
+    // 2. 资源地址（asset://id → 本地硬盘图片接口 URL）
     const assetUrls = {}
     const ids = new Set()
     const re = /asset:\/\/([A-Za-z0-9_-]+)/g
     let m
     const allText = JSON.stringify({ job, items })
     while ((m = re.exec(allText))) ids.add(m[1])
-    for (const id of ids) {
-      const rec = await db.assets.get(id)
-      if (rec?.blob) assetUrls[id] = URL.createObjectURL(rec.blob)
-    }
+    for (const id of ids) assetUrls[id] = assetUrl(id)
 
     // 3. 生成 HTML
     const layout = {

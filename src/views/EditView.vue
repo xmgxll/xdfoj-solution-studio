@@ -3,7 +3,7 @@ import { ref, reactive, computed, watch, onBeforeUnmount, nextTick } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
   state, problemById, solutionsOf, addSolution, updateSolution, deleteSolution, duplicateSolution,
-  setSelected, toast, statementEntryOf, statementOf, ojUrlOf
+  setSelected, toast, statementEntryOf, statementOf, ojUrlOf, catalogOf
 } from '../lib/store'
 import { loadStatement, refreshStatement } from '../lib/api'
 import { renderMarkdown, langLabel, countChars } from '../lib/markdown'
@@ -25,10 +25,12 @@ const solutions = computed(() => (problem.value ? solutionsOf(problem.value.id) 
 // 题面实时取自 XDFOJ（内存缓存，不落库）
 const stmtEntry = computed(() => (problem.value ? statementEntryOf(problem.value) : null))
 const stmt = computed(() => (problem.value ? statementOf(problem.value) : null))
+const cat = computed(() => (problem.value ? catalogOf(problem.value) : null))
 const stmtTitle = computed(() => {
   if (stmt.value?.title) return stmt.value.title
   if (!problem.value?.ojId) return '未登记题号'
   const e = stmtEntry.value
+  if (cat.value?.title) return (e?.loading ? '正在获取题面 · ' : '') + cat.value.title
   if (!e || e.loading) return '正在获取题面…'
   return e.error ? '题面获取失败' : '待获取题面'
 })

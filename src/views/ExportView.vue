@@ -1,8 +1,8 @@
 <script setup>
 import { ref, reactive, computed, watch, onMounted, onBeforeUnmount, nextTick } from 'vue'
 import { useRouter } from 'vue-router'
-import { state, solutionsOf, savePreset, toast, statementOf, statementEntryOf } from '../lib/store'
-import { loadStatement } from '../lib/api'
+import { state, solutionsOf, savePreset, toast, statementOf, statementEntryOf, catalogOf } from '../lib/store'
+import { loadStatement, ensureCatalog } from '../lib/api'
 import { readLS, writeLS, nowISO, diffBadgeClass } from '../lib/utils'
 import Icon from '../components/Icon.vue'
 import LayoutDialog from '../components/LayoutDialog.vue'
@@ -30,13 +30,15 @@ const selectedProblems = computed(() => state.problems.filter((p) => state.selec
 function titleOf(p) {
   const s = statementOf(p)
   if (s?.title) return s.title
+  const c = catalogOf(p)
+  if (c?.title) return c.title
   if (!p.ojId) return '未登记题号'
   const e = statementEntryOf(p)
   if (!e || e.loading) return '正在获取题面…'
   return e.error ? '题面获取失败' : '待获取题面'
 }
 function diffOf(p) {
-  return statementOf(p)?.difficulty || ''
+  return statementOf(p)?.difficulty || catalogOf(p)?.difficulty || ''
 }
 watch(
   () => selectedProblems.value.map((p) => p.ojId || '').join('|'),
@@ -390,6 +392,7 @@ function goProblems() { router.push('/problems') }
 
 onMounted(() => {
   window.addEventListener('message', onMessage)
+  if (!state.catalogMeta.loaded) ensureCatalog().catch(() => {})
   if (selectedProblems.value.length) nextTick(() => refreshPreview())
 })
 onBeforeUnmount(() => {

@@ -1,9 +1,16 @@
-// 全局响应式状态：题库（只有题号/题单）、题解、预设、设置、Toast
-// 注意：题面（标题、描述、样例等）不落库，state.statements 只是本次会话的内存缓存，刷新页面即丢弃。
+// 全局响应式状态：题库（只存题号/题单/时间戳）、题解、预设、设置、Toast
+// 数据持久化在本地硬盘（由本地 Node 服务写入 server/data/studio/），不依赖浏览器 IndexedDB；
+// 题面（标题正文、描述、样例等）不落库：state.statements 只是本次会话的内存缓存；OJ 题目目录 metadata 单独缓存在 state.catalog。
 import { reactive, computed } from 'vue'
-import { db, dbTransaction, PROBLEM_LOCAL_FIELDS } from './db'
 import { seedData } from './seed'
 import { uid, nowISO, readLS, writeLS } from './utils'
+import {
+  loadState, batch, putProblem, putSolution, putPreset, deletePreset,
+  uploadAsset, fetchAssetBlob, assetUrl
+} from './remotedb'
+import { migrateLegacyIndexedDbIfNeeded } from './legacy'
+
+export const PROBLEM_LOCAL_FIELDS = ['id', 'ojId', 'listName', 'createdAt', 'updatedAt']
 
 export const DEFAULT_SETTINGS = {
   demoMode: false,
@@ -32,16 +39,19 @@ export const state = reactive({
   settings: { ...DEFAULT_SETTINGS },
   // 题面实时缓存（仅内存）：key = 题号大写 → { loading, data, error, fetchedAt }
   statements: {},
+  // OJ 题目目录（列表接口的轻量元数据，非题面正文）：key = 题号大写 → { title, difficulty, tags, ac, submitCount }
+  catalog: {},
+  catalogMeta: { loaded: false, syncedAt: '', total: 0, count: 0, mode: '' },
   assetUrls: {},
   serverOnline: false,
   connection: { ok: false, checked: false, mode: 'demo', latency: 0, message: '' },
   toasts: []
 })
 
-const assetBlobs = new Map() // id -> { blob, type, name, createdAt }
+const assetBlobs = new Map() // id -> Blob（本次会话新上传的图片，导出数据包时可直接取）
 
-// state 里的对象是 Vue 响应式 Proxy，直接写 IndexedDB 会因嵌套数组/对象仍为 Proxy 而报 DataCloneError；
-// 所有写入前先深拷贝成纯对象。
+// state 里的对象是 Vue 响应式 Proxy，直接作为 JSON 发给本地服务没问题，但服务端会再存一份纯对象；
+// 写入前统一深拷贝成纯对象，避免意外共享引用。
 const toPlain = (v) => JSON.parse(JSON.stringify(v))
 
 /* ---------------- Toast ---------------- */
@@ -99,7 +109,30 @@ export function statementOf(p) {
   return statementEntryOf(p)?.data || null
 }
 
-/** 把本地题目（id/ojId/listName）与实时题面合并成页面展示用的视图对象 */
+/** OJ 题目目录里的元数据（标题 / 难度 / 知识点；来自列表接口，不含题面正文） */
+export function catalogOf(p) {
+  const k = stmtKey(p?.ojId)
+  return k ? (state.catalog[k] || null) : null
+}
+
+/** 写入 OJ 题目目录（覆盖式） */
+export function setCatalog(items = [], meta = {}) {
+  const map = {}
+  for (const it of items) {
+    const k = stmtKey(it?.ojId)
+    if (k) map[k] = it
+  }
+  state.catalog = map
+  state.catalogMeta = {
+    loaded: true,
+    syncedAt: meta.syncedAt || '',
+    total: Number(meta.total) || items.length,
+    count: Number(meta.count) || items.length,
+    mode: meta.mode || ''
+  }
+}
+
+/** 把本地题目（id/ojId/listName）与实时题面 / 目录元数据合并成页面展示用的视图对象 */
 export function statementView(p) {
   const s = statementOf(p)
   const base = { ...(p || {}), ojUrl: ojUrlOf(p) }
@@ -112,42 +145,55 @@ export function allLists() {
 
 /* ---------------- 加载 ---------------- */
 
-export async function loadAll() {
-  const [problems, solutions, presets, assets] = await Promise.all([
-    db.problems.toArray(),
-    db.solutions.toArray(),
-    db.presets.toArray(),
-    db.assets.toArray()
-  ])
-
-  const seeded = localStorage.getItem('studio:seeded')
-  if (!problems.length && !solutions.length && !seeded) {
-    await seedDatabase()
-    localStorage.setItem('studio:seeded', '1')
-    const [ps, ss] = await Promise.all([db.problems.toArray(), db.solutions.toArray()])
-    state.problems = ps
-    state.solutions = ss
-  } else {
-    // 兜底：即使旧库还没被 v2 迁移清理，也只把本地字段读进内存
-    const pick = (p) => Object.fromEntries(PROBLEM_LOCAL_FIELDS.map((k) => [k, p[k]]))
-    state.problems = problems.map(pick)
-    state.solutions = solutions
-  }
-  state.presets = presets
-
-  // 资源 blob URL
+function applyAssets(assets) {
   for (const a of assets) {
-    if (a?.blob) {
-      assetBlobs.set(a.id, { blob: a.blob, type: a.type, name: a.name, createdAt: a.createdAt })
-      if (!state.assetUrls[a.id]) state.assetUrls[a.id] = URL.createObjectURL(a.blob)
-    }
+    if (a?.id) state.assetUrls[a.id] = assetUrl(a.id)
   }
+}
 
-  // 清理已经不存在题目的选中项
+/** 从本地硬盘数据库重新载入全部数据（目录同步 / 数据包导入后调用） */
+export async function reloadState() {
+  const data = await loadState()
+  const pick = (p) => Object.fromEntries(PROBLEM_LOCAL_FIELDS.map((k) => [k, p[k]]))
+  state.problems = data.problems.map(pick)
+  state.solutions = data.solutions
+  state.presets = data.presets
+  applyAssets(data.assets)
   const ids = new Set(state.problems.map((p) => p.id))
   state.selectedIds = state.selectedIds.filter((id) => ids.has(id))
-
+  writeLS('studio:selected', state.selectedIds)
   state.ready = true
+  return data
+}
+
+export async function loadAll() {
+  try {
+    // 旧版数据在浏览器 IndexedDB 里：第一次运行新版本时自动迁移到硬盘（仅当硬盘库为空）
+    await migrateLegacyIndexedDbIfNeeded()
+    let data = await loadState()
+
+    const seeded = localStorage.getItem('studio:seeded')
+    if (!data.problems.length && !data.solutions.length && !seeded) {
+      await seedDatabase()
+      localStorage.setItem('studio:seeded', '1')
+      data = await loadState()
+    }
+
+    const pick = (p) => Object.fromEntries(PROBLEM_LOCAL_FIELDS.map((k) => [k, p[k]]))
+    state.problems = data.problems.map(pick)
+    state.solutions = data.solutions
+    state.presets = data.presets
+    applyAssets(data.assets)
+
+    const ids = new Set(state.problems.map((p) => p.id))
+    state.selectedIds = state.selectedIds.filter((id) => ids.has(id))
+    state.serverOnline = true
+    state.ready = true
+  } catch (e) {
+    console.error('[store] 本地数据库加载失败', e)
+    state.ready = true
+    toast('本地数据加载失败：' + (e.message || e) + '（请确认已通过 npm start 启动本地服务）', 'error', 5000)
+  }
 }
 
 async function seedDatabase() {
@@ -158,10 +204,7 @@ async function seedDatabase() {
     problems.push({ ...rest })
     sols.forEach((s, idx) => solutions.push({ ...s, problemId: item.id, orderIdx: idx }))
   }
-  await dbTransaction(async () => {
-    await db.problems.bulkPut(problems)
-    await db.solutions.bulkPut(solutions)
-  })
+  await batch({ problemsPut: problems, solutionsPut: solutions })
 }
 
 /* ---------------- 题目 CRUD ---------------- */
@@ -170,7 +213,7 @@ function touchProblem(problemId) {
   const p = state.problems.find((x) => x.id === problemId)
   if (p) {
     p.updatedAt = nowISO()
-    db.problems.put(toPlain(p)).catch(() => {})
+    putProblem(toPlain(p)).catch(() => {})
   }
 }
 
@@ -185,7 +228,7 @@ export async function addProblem(data, { silent = false } = {}) {
     createdAt: now,
     updatedAt: now
   }
-  await db.problems.put(toPlain(problem))
+  await putProblem(toPlain(problem))
   state.problems.unshift(problem)
   if (!silent) toast(ojId ? `已添加题号 ${ojId}` : '已添加题目')
   return problem
@@ -199,17 +242,14 @@ export async function updateProblem(id, patch, { silent = false, touch = true } 
   if ('listName' in patch) allowed.listName = patch.listName || ''
   Object.assign(p, allowed)
   if (touch) p.updatedAt = nowISO()
-  await db.problems.put(toPlain(p))
+  await putProblem(toPlain(p))
   if (!silent) toast('题目已保存')
   return p
 }
 
 export async function deleteProblem(id) {
   const sols = state.solutions.filter((s) => s.problemId === id)
-  await dbTransaction(async () => {
-    await db.solutions.bulkDelete(sols.map((s) => s.id))
-    await db.problems.delete(id)
-  })
+  await batch({ problemsDel: [id], solutionsDel: sols.map((s) => s.id) })
   state.problems = state.problems.filter((p) => p.id !== id)
   state.solutions = state.solutions.filter((s) => s.problemId !== id)
   state.selectedIds = state.selectedIds.filter((x) => x !== id)
@@ -242,7 +282,7 @@ export async function addSolution(problemId, partial = {}) {
   const existing = solutionsOf(problemId)
   const orderIdx = existing.length ? Math.max(...existing.map((s) => s.orderIdx ?? 0)) + 1 : 0
   const sol = { ...blankSolution(problemId, orderIdx), ...partial, orderIdx }
-  await db.solutions.put(sol)
+  await putSolution(toPlain(sol))
   state.solutions.push(sol)
   touchProblem(problemId)
   return sol
@@ -253,7 +293,7 @@ export async function updateSolution(id, patch, { touch = true } = {}) {
   if (!s) return null
   Object.assign(s, patch)
   s.updatedAt = nowISO()
-  await db.solutions.put(toPlain(s))
+  await putSolution(toPlain(s))
   if (touch) touchProblem(s.problemId)
   return s
 }
@@ -261,11 +301,10 @@ export async function updateSolution(id, patch, { touch = true } = {}) {
 export async function deleteSolution(id) {
   const s = state.solutions.find((x) => x.id === id)
   if (!s) return
-  await db.solutions.delete(id)
   state.solutions = state.solutions.filter((x) => x.id !== id)
   const rest = solutionsOf(s.problemId)
   rest.forEach((x, i) => { x.orderIdx = i })
-  await db.solutions.bulkPut(rest.map((x) => toPlain(x)))
+  await batch({ solutionsDel: [id], solutionsPut: rest.map((x) => toPlain(x)) })
   touchProblem(s.problemId)
 }
 
@@ -280,7 +319,7 @@ export async function duplicateSolution(id) {
   copy.codes = (copy.codes || []).map((c) => ({ ...c, id: uid('code') }))
   const existing = solutionsOf(s.problemId)
   copy.orderIdx = existing.length ? Math.max(...existing.map((x) => x.orderIdx ?? 0)) + 1 : 0
-  await db.solutions.put(copy)
+  await putSolution(toPlain(copy))
   state.solutions.push(copy)
   touchProblem(s.problemId)
   toast('已复制解法')
@@ -325,27 +364,27 @@ export async function savePreset(name, job) {
     problemIds: job.problemIds ? [...job.problemIds] : undefined,
     updatedAt: nowISO()
   }
-  await db.presets.put(preset)
+  await putPreset(toPlain(preset))
   if (existing) Object.assign(existing, preset)
   else state.presets.push(preset)
   return preset
 }
 
-export async function deletePreset(id) {
-  await db.presets.delete(id)
+export async function deletePresetById(id) {
+  await deletePreset(id)
   state.presets = state.presets.filter((p) => p.id !== id)
 }
 
-/* ---------------- 资源（图片） ---------------- */
+/* ---------------- 资源（图片，存硬盘 assets/ 目录） ---------------- */
 
 export async function addAssetFromBlob(blob, name = '') {
   const id = uid('a')
   const type = blob.type || 'image/png'
   const ext = (type.split('/')[1] || 'png').replace(/[^a-z0-9]/gi, '').slice(0, 5) || 'png'
-  const rec = { id, blob, type, name: name || `${id}.${ext}`, createdAt: nowISO() }
-  await db.assets.put(rec)
-  assetBlobs.set(id, { blob, type, name: rec.name, createdAt: rec.createdAt })
-  state.assetUrls[id] = URL.createObjectURL(blob)
+  const rec = { id, type, name: name || `${id}.${ext}` }
+  await uploadAsset(id, blob, type, rec.name)
+  assetBlobs.set(id, blob)
+  state.assetUrls[id] = assetUrl(id)
   return id
 }
 
@@ -361,6 +400,13 @@ export async function addAssetFromDataUrl(dataUrl, name = '') {
   return addAssetFromBlob(await res.blob(), name)
 }
 
-export function getAssetBlob(id) {
-  return assetBlobs.get(id) || null
+export async function getAssetBlob(id) {
+  if (assetBlobs.has(id)) return assetBlobs.get(id)
+  try {
+    const blob = await fetchAssetBlob(id)
+    assetBlobs.set(id, blob)
+    return blob
+  } catch {
+    return null
+  }
 }

@@ -1,6 +1,6 @@
-// 前端与本地 Node 服务的通信：设置、XDFOJ 题面实时获取、题号登记
-// 重要：题面不写 IndexedDB，只缓存在 state.statements（内存），刷新页面即丢弃，下次打开重新从 OJ 取。
-import { state, addProblem, stmtKey } from './store'
+// 前端与本地 Node 服务的通信：设置、XDFOJ 题面实时获取、题号登记、OJ 全量题目目录同步
+// 重要：题面不落库，只缓存在 state.statements（内存），刷新页面即丢弃，下次打开重新从 OJ 取。
+import { state, addProblem, stmtKey, setCatalog } from './store'
 import { nowISO, readLS, writeLS } from './utils'
 
 async function jsonFetch(url, options = {}) {
@@ -184,6 +184,31 @@ export async function importProblemFromOj(ojId) {
   }
   const problem = await addProblem({ ojId: id }, { silent: true })
   return { problem, created: true, existed: false, statement, demo }
+}
+
+/* ---------------- XDFOJ 全量题目目录同步（服务端多页拉取 → 本地硬盘 catalog + 题库题号登记） ---------------- */
+
+/** 读取服务端本地缓存的 OJ 题目目录（约 4474 条：题号 / 标题 / 难度 / 知识点）写入 state.catalog */
+export async function ensureCatalog() {
+  const data = await jsonFetch('/api/catalog')
+  if (data.ok === false) throw new Error(data.error || '读取 OJ 题目目录失败')
+  setCatalog(data.items || [], data)
+  return data
+}
+
+/** 触发服务端同步 OJ 全部题目：auto=true 时 6 小时内已同步过就只补登记缺失题号；返回当前同步状态 */
+export async function syncCatalog({ auto = true } = {}) {
+  const data = await jsonFetch('/api/catalog/sync', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ auto })
+  })
+  if (data.ok === false) throw new Error(data.error || '同步 OJ 题目失败')
+  return data
+}
+
+export async function getCatalogStatus() {
+  return jsonFetch('/api/catalog/status')
 }
 
 export function pushRecentImport(entry) {

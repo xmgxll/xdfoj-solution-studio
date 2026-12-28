@@ -6,8 +6,8 @@
 //   problems/<ojId 或 id>.json   { id?, ojId, listName, createdAt, updatedAt, solutions: [...] }
 //   assets/<assetId>.<ext>
 import JSZip from 'jszip'
-import { db, dbTransaction } from './db'
-import { state, solutionsOf } from './store'
+import { state, solutionsOf, getAssetBlob } from './store'
+import { batch, uploadAsset, assetUrl } from './remotedb'
 import { uid, nowISO, todayStamp, readLS, writeLS, safeFileName } from './utils'
 
 export const PACKAGE_FORMAT = 'xdfoj-solution-package'
@@ -45,7 +45,9 @@ export async function buildPackage(opts) {
   } else {
     problems = [...state.problems]
   }
-  if (!problems.length) throw new Error('所选范围内没有题目')
+  // 数据包是「题解数据包」：题库里自动登记的数千道 OJ 题目大部分还没有题解，只打包有题解的题目
+  problems = problems.filter((p) => solutionsOf(p.id).length > 0)
+  if (!problems.length) throw new Error('所选范围内没有带题解的题目')
 
   const zip = new JSZip()
   const assetIds = new Set()
@@ -84,12 +86,11 @@ export async function buildPackage(opts) {
   let assetCount = 0
   if (include.assets) {
     for (const id of assetIds) {
-      const rec = await db.assets.get(id)
-      if (rec?.blob) {
-        const ext = (rec.name || '').includes('.') ? rec.name.split('.').pop() : (rec.type || 'image/png').split('/')[1] || 'png'
-        zip.file(`assets/${id}.${ext}`, rec.blob)
-        assetCount++
-      }
+      const blob = await getAssetBlob(id)
+      if (!blob) continue
+      const ext = (blob.type || '').includes('/') ? (blob.type.split('/')[1] || 'png').replace(/[^a-z0-9]/gi, '') : 'png'
+      zip.file(`assets/${id}.${ext}`, blob)
+      assetCount++
     }
   }
 
@@ -157,10 +158,8 @@ export async function importPackage(file, opts = {}) {
       const blob = await f.async('blob')
       const ext = (base.split('.').pop() || 'png').toLowerCase()
       const type = blob.type && blob.type.startsWith('image/') ? blob.type : `image/${ext === 'jpg' ? 'jpeg' : ext}`
-      await db.assets.put({ id, blob, type, name: base, createdAt: nowISO() })
-      if (!state.assetUrls[id]) {
-        state.assetUrls[id] = URL.createObjectURL(blob)
-      }
+      await uploadAsset(id, blob, type, base)
+      state.assetUrls[id] = assetUrl(id)
       assetCount++
     }
   }
@@ -218,11 +217,10 @@ export async function importPackage(file, opts = {}) {
         toAdd.push(cleanSol(s, existing.id, idx++))
       }
       if (toAdd.length) {
-        await db.solutions.bulkPut(toAdd)
+        existing.updatedAt = now
+        await batch({ solutionsPut: toAdd.map((s) => JSON.parse(JSON.stringify(s))), problemsPut: [JSON.parse(JSON.stringify(existing))] })
         state.solutions.push(...toAdd)
         summary.solutionsAdded += toAdd.length
-        existing.updatedAt = now
-        await db.problems.put(JSON.parse(JSON.stringify(existing)))
       }
       summary.merged++
       summary.names.push(existing.ojId)
@@ -231,11 +229,7 @@ export async function importPackage(file, opts = {}) {
       const oldSols = solutionsOf(existing.id)
       const newSols = solsIn.map((s, i) => cleanSol(s, existing.id, i))
       const next = { ...existing, ojId: ojKey, listName, updatedAt: now }
-      await dbTransaction(async () => {
-        await db.solutions.bulkDelete(oldSols.map((s) => s.id))
-        await db.solutions.bulkPut(newSols)
-        await db.problems.put(JSON.parse(JSON.stringify(next)))
-      })
+      await batch({ solutionsDel: oldSols.map((s) => s.id), solutionsPut: newSols, problemsPut: [next] })
       state.solutions = state.solutions.filter((s) => s.problemId !== existing.id).concat(newSols)
       Object.assign(existing, next)
       summary.updated++
@@ -250,10 +244,7 @@ export async function importPackage(file, opts = {}) {
         updatedAt: now
       }
       const newSols = solsIn.map((s, i) => cleanSol(s, newProblem.id, i))
-      await dbTransaction(async () => {
-        await db.problems.put(newProblem)
-        if (newSols.length) await db.solutions.bulkPut(newSols)
-      })
+      await batch({ problemsPut: [newProblem], solutionsPut: newSols })
       state.problems.unshift(newProblem)
       state.solutions.push(...newSols)
       summary.added++

@@ -4,6 +4,7 @@ import { useRoute } from 'vue-router'
 import { state, solutionsOf, toast } from '../lib/store'
 import { persistSettings, testOjConnection, getRecentImports } from '../lib/api'
 import { exportPackage, importPackage, PACKAGE_VERSION } from '../lib/package'
+import { fetchDbInfo } from '../lib/remotedb'
 import { todayStamp, fmtTime, formatBytes, downloadBlob, readLS, nowISO } from '../lib/utils'
 import Icon from '../components/Icon.vue'
 
@@ -23,11 +24,16 @@ watch(lists, (arr) => {
   if (!selectedList.value && arr.length) selectedList.value = arr[0]
 }, { immediate: true })
 
+const withSolutions = (p) => solutionsOf(p.id).length > 0
 const exportTargets = computed(() => {
-  if (scope.value === 'selected') return state.problems.filter((p) => state.selectedIds.includes(p.id))
-  if (scope.value === 'list') return state.problems.filter((p) => p.listName === selectedList.value)
-  return state.problems
+  let arr = []
+  if (scope.value === 'selected') arr = state.problems.filter((p) => state.selectedIds.includes(p.id))
+  else if (scope.value === 'list') arr = state.problems.filter((p) => p.listName === selectedList.value)
+  else arr = state.problems
+  // 数据包只打包有题解的题目（自动登记的其余 OJ 题目没有题解内容，不占包体）
+  return arr.filter(withSolutions)
 })
+const problemsWithSolutions = computed(() => state.problems.filter(withSolutions).length)
 const exportSolCount = computed(() => exportTargets.value.reduce((n, p) => n + solutionsOf(p.id).length, 0))
 const filename = computed(() => `题解包-${todayStamp()}.zip`)
 const previewFiles = computed(() => {
@@ -42,7 +48,7 @@ async function doExport() {
   if (exporting.value) return
   if (scope.value === 'selected' && !state.selectedIds.length) { toast('还没有在题库中勾选题目', 'error'); return }
   if (scope.value === 'list' && !selectedList.value) { toast('请选择要导出的题单', 'error'); return }
-  if (!exportTargets.value.length) { toast('所选范围内没有题目', 'error'); return }
+  if (!exportTargets.value.length) { toast('所选范围内没有带题解的题目', 'error'); return }
   exporting.value = true
   try {
     const { blob, filename: fname, manifest } = await exportPackage({
@@ -109,18 +115,20 @@ async function doImport() {
 
 /* ============ 底部：本地存储 ============ */
 
-const storage = reactive({ usage: 0, quota: 0, pct: 0, ok: false })
+const storage = reactive({ usage: 0, quota: 0, pct: 0, ok: false, dir: '', bytes: 0, files: 0 })
 
 async function refreshStorage() {
   try {
-    if (navigator.storage?.estimate) {
-      const est = await navigator.storage.estimate()
-      storage.usage = est.usage || 0
-      storage.quota = est.quota || 0
-      storage.pct = storage.quota ? Math.min(100, Math.round((storage.usage / storage.quota) * 100)) : 0
-      storage.ok = true
-    }
-  } catch { /* ignore */ }
+    // 数据保存在本机硬盘（server/data/studio/），不再占用浏览器 IndexedDB
+    const info = await fetchDbInfo()
+    storage.ok = true
+    storage.dir = info.dir || ''
+    storage.bytes = info.bytes || 0
+    storage.files = Array.isArray(info.files) ? info.files.length : 0
+    storage.usage = storage.bytes
+    storage.quota = 0
+    storage.pct = 0
+  } catch { storage.ok = false }
 }
 
 async function backupAll() {
@@ -261,15 +269,15 @@ onMounted(() => {
               <div class="radio-card" :class="{ on: scope === 'all' }" @click="scope = 'all'">
                 <span class="radio-dot"></span>
                 <div class="grow">
-                  <b>全部题目</b>
-                  <span>当前题库共 {{ state.problems.length }} 道题 · {{ state.solutions.length }} 个解法</span>
+                  <b>全部有题解的题目</b>
+                  <span>题库共 {{ state.problems.length }} 道题，其中 {{ problemsWithSolutions }} 道有题解 · 共 {{ state.solutions.length }} 个解法（无题解的 OJ 题目不占包体）</span>
                 </div>
               </div>
               <div class="radio-card" :class="{ on: scope === 'selected' }" @click="scope = 'selected'">
                 <span class="radio-dot"></span>
                 <div class="grow">
                   <b>已选题目 <span class="mini-pill">{{ state.selectedIds.length }}</span></b>
-                  <span>{{ state.selectedIds.length ? '只导出在题库中勾选的题目' : '尚未在题库中勾选题目' }}</span>
+                  <span>{{ state.selectedIds.length ? `只导出勾选的题目（其中有题解的 ${exportTargets.length} 道）` : '尚未在题库中勾选题目' }}</span>
                 </div>
               </div>
               <div class="radio-card" :class="{ on: scope === 'list' }" @click="scope = 'list'">
@@ -279,7 +287,7 @@ onMounted(() => {
                   <span v-if="lists.length">按所属题单 / 讲次整组导出</span>
                   <span v-else>题库中还没有题单信息</span>
                   <select v-if="scope === 'list' && lists.length" v-model="selectedList" class="select list-select" @click.stop>
-                    <option v-for="l in lists" :key="l" :value="l">{{ l }}（{{ state.problems.filter((p) => p.listName === l).length }} 题）</option>
+                    <option v-for="l in lists" :key="l" :value="l">{{ l }}（有题解 {{ state.problems.filter((p) => p.listName === l && withSolutions(p)).length }} 题）</option>
                   </select>
                 </div>
               </div>
@@ -553,13 +561,12 @@ onMounted(() => {
       <div class="storage-main">
         <div class="row" style="gap: 8px">
           <b>本地数据存储</b>
-          <span class="badge b-gray">IndexedDB · 仅保存在当前浏览器</span>
+          <span class="badge b-green">本地硬盘文件 · 清除浏览器缓存不丢失</span>
         </div>
         <div class="storage-sub">
-            本地只保存题号、题单与题解，题面在打开页面 / 导出时从 XDFOJ 实时获取；清除浏览器站点数据前，建议先导出一次完整备份。
-          <template v-if="storage.ok"> 当前占用约 <b>{{ formatBytes(storage.usage) }}</b> / 可用约 {{ formatBytes(storage.quota) }}（{{ storage.pct }}%）。</template>
+            题目、题解与图片保存在本机硬盘（由本地服务管理，位于项目目录 <span class="mono">server/data/studio/</span>），清除浏览器缓存 / 站点数据或更换浏览器都不受影响；换电脑请用数据包迁移。
+          <template v-if="storage.ok"> 当前占用约 <b>{{ formatBytes(storage.bytes) }}</b> · {{ storage.files }} 个数据文件 · 目录：<span class="mono">{{ storage.dir }}</span></template>
         </div>
-        <div class="storage-progress"><div class="sp-fill" :style="{ width: Math.max(storage.pct, 1.5) + '%' }"></div></div>
       </div>
       <div class="storage-side">
         <div class="storage-nums">
