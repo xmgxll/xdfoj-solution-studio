@@ -5,7 +5,9 @@ import Icon from './Icon.vue'
 
 const props = defineProps({
   modelValue: { type: Boolean, default: false },
-  layout: { type: Object, required: true }
+  layout: { type: Object, required: true },
+  accountName: { type: String, default: '' },
+  titleFromTraining: { type: Boolean, default: false }
 })
 const emit = defineEmits(['update:modelValue', 'save'])
 
@@ -19,7 +21,7 @@ watch(() => props.modelValue, (open) => {
   Object.assign(f, {
     lectureTitle: props.layout.lectureTitle || '',
     subtitle: props.layout.subtitle || '',
-    teacher: props.layout.teacher || '',
+    teacher: props.layout.teacher || props.accountName || '',
     date: props.layout.date || '',
     watermark: props.layout.watermark || '',
     headerText: props.layout.headerText || '',
@@ -42,16 +44,23 @@ function save() {
   <Modal :model-value="modelValue" title="封面、目录与版式" wide @update:model-value="emit('update:modelValue', $event)">
     <div class="grid2">
       <div class="field span2">
-        <label>讲义标题（封面主标题 / 页眉）</label>
+        <div class="field-label-row">
+          <label>讲义标题（封面主标题 / 页眉）</label>
+          <span v-if="titleFromTraining" class="field-tag">来自团队训练</span>
+        </div>
         <input v-model="f.lectureTitle" class="input" placeholder="如：第 03 讲 枚举与模拟 题解" />
+        <span v-if="titleFromTraining" class="field-tip">已带入训练名称，可修改</span>
       </div>
       <div class="field">
         <label>副标题</label>
         <input v-model="f.subtitle" class="input" placeholder="如：CSP-J 冲刺班 · 课堂讲义" />
       </div>
       <div class="field">
-        <label>署名</label>
-        <input v-model="f.teacher" class="input" placeholder="如：方老师" />
+        <div class="field-label-row">
+          <label>署名</label>
+          <span v-if="accountName" class="field-hint">默认取账号姓名，可修改</span>
+        </div>
+        <input v-model="f.teacher" class="input" placeholder="账号姓名" />
       </div>
       <div class="field">
         <label>日期文字</label>
@@ -69,7 +78,7 @@ function save() {
     <div class="toggles">
       <label class="toggle-row">
         <button class="switch" :class="{ on: f.showCover }" type="button" role="switch" :aria-checked="f.showCover" @click="f.showCover = !f.showCover"></button>
-        <div><b>生成封面</b><span>标题、副标题、署名、日期与标签</span></div>
+        <div><b>生成封面</b><span>标题、副标题、署名与日期</span></div>
       </label>
       <label class="toggle-row">
         <button class="switch" :class="{ on: f.showToc }" type="button" role="switch" :aria-checked="f.showToc" @click="f.showToc = !f.showToc"></button>
@@ -90,6 +99,10 @@ function save() {
 <style scoped>
 .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 14px 16px; }
 .span2 { grid-column: span 2; }
+.field-label-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.field-label-row > label { font-size: 12.5px; font-weight: 600; color: var(--ink-2); }
+.field-tag { display: inline-flex; align-items: center; height: 20px; padding: 0 7px; border-radius: 6px; background: var(--primary-50); color: var(--primary); font-size: 11px; font-weight: 700; white-space: nowrap; }
+.field-hint { font-size: 11.5px; color: var(--primary); font-weight: 600; white-space: nowrap; }
 .toggles { display: flex; flex-direction: column; gap: 10px; padding-top: 4px; }
 .toggle-row { display: flex; align-items: flex-start; gap: 12px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; cursor: pointer; }
 .toggle-row b { display: block; font-size: 13.5px; }

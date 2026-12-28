@@ -1,14 +1,16 @@
 <script setup>
 import { ref, reactive, computed, watch, onMounted, onBeforeUnmount, nextTick } from 'vue'
-import { useRouter } from 'vue-router'
-import { state, solutionsOf, savePreset, toast, statementOf, statementEntryOf, catalogOf } from '../lib/store'
+import { useRoute, useRouter } from 'vue-router'
+import { state, solutionsOf, savePreset, toast, statementOf, statementEntryOf, catalogOf, toggleSelected } from '../lib/store'
 import { loadStatement, ensureCatalog } from '../lib/api'
+import { ojAuth } from '../lib/teams'
 import { readLS, writeLS, nowISO, diffBadgeClass } from '../lib/utils'
 import Icon from '../components/Icon.vue'
 import LayoutDialog from '../components/LayoutDialog.vue'
 import Modal from '../components/Modal.vue'
 
 const router = useRouter()
+const route = useRoute()
 
 const TEMPLATES = {
   student: { label: '学生版', desc: '题面 + 思路 + 代码', flags: { info: 1, desc: 1, io: 1, samples: 1, hint: 0, idea: 1, complexity: 1, code: 1, notes: 0 } },
@@ -51,8 +53,13 @@ watch(
 const blocks = reactive({})
 const expanded = reactive(new Set())
 
+const accountName = computed(() => {
+  const u = ojAuth.user || {}
+  return u.nickname || u.realname || u.username || '教师'
+})
+
 const layout = reactive({
-  lectureTitle: '题解讲义', subtitle: '', teacher: '方老师', date: '', watermark: '内部资料',
+  lectureTitle: '题解讲义', subtitle: '', teacher: accountName.value, date: '', watermark: '内部资料',
   headerText: '', showCover: true, showToc: true, showLinks: true
 })
 
@@ -61,7 +68,7 @@ function defaultLayout() {
   return {
     lectureTitle: '题解讲义',
     subtitle: 'XDFOJ 题解系统 · 课堂讲义',
-    teacher: state.settings.teacherName || '方老师',
+    teacher: accountName.value || state.settings.teacherName || '方老师',
     date: `${now.getFullYear()} 年 ${now.getMonth() + 1} 月`,
     watermark: '内部资料',
     headerText: '题解讲义',
@@ -72,7 +79,26 @@ function defaultLayout() {
 }
 Object.assign(layout, defaultLayout())
 const savedLayout = readLS('studio:exportLayout', null)
-if (savedLayout && typeof savedLayout === 'object') Object.assign(layout, savedLayout)
+if (savedLayout && typeof savedLayout === 'object') {
+  const restored = { ...savedLayout }
+  // 旧版默认署名写死「方老师」，读取时迁到当前教师账号姓名；用户自己改过的署名保留
+  if (restored.teacher === '方老师') restored.teacher = accountName.value
+  Object.assign(layout, restored)
+}
+
+/* 从团队训练进入导出中心时，直接用训练名称作为讲义标题与页眉 */
+const titleFromTraining = ref(false)
+function applyTrainingTitleFromRoute() {
+  const q = route.query || {}
+  const raw = Array.isArray(q.title) ? q.title[0] : q.title
+  const title = String(raw || '').trim()
+  if (q.from !== 'training' || !title) return
+  titleFromTraining.value = true
+  layout.lectureTitle = title
+  layout.headerText = title
+}
+applyTrainingTitleFromRoute()
+watch(() => [route.query.from, route.query.title], applyTrainingTitleFromRoute)
 
 /* ---------- 内容块初始化 ---------- */
 
@@ -171,6 +197,16 @@ function toggleExpandAll() {
   } else {
     for (const p of selectedProblems.value) expanded.add(p.id)
   }
+}
+function removeFromExport(p) {
+  const title = statementOf(p)?.title || catalogOf(p)?.title || ''
+  const label = [p.ojId, title].filter(Boolean).join(' ') || '题目'
+  toggleSelected(p.id)
+  expanded.delete(p.id)
+  delete blocks[p.id]
+  toast(`已移出「${label}」`)
+  if (selectedProblems.value.length) schedulePreview()
+  else { previewing.value = false; pageCount.value = 0 }
 }
 function selectAllBlocks() {
   for (const p of selectedProblems.value) {
@@ -504,6 +540,9 @@ onBeforeUnmount(() => {
                 <span v-else class="badge b-gray">—</span>
                 <Icon :name="expanded.has(p.id) ? 'chevron-down' : 'chevron-right'" :size="15" class="tp-caret" />
               </button>
+              <button class="del-btn" type="button" title="移出导出" :aria-label="`移出导出 ${[p.ojId, titleOf(p)].filter(Boolean).join(' ')}`" @click="removeFromExport(p)">
+                <Icon name="trash" :size="15" />
+              </button>
             </div>
 
             <div v-show="expanded.has(p.id)" class="tp-body">
@@ -580,7 +619,7 @@ onBeforeUnmount(() => {
     </div>
 
     <!-- 弹窗 -->
-    <LayoutDialog v-model="showLayout" :layout="layout" @save="applyLayout" />
+    <LayoutDialog v-model="showLayout" :layout="layout" :account-name="accountName" :title-from-training="titleFromTraining" @save="applyLayout" />
 
     <Modal v-model="showPresetModal" title="存为预设">
       <div class="field">
@@ -631,10 +670,13 @@ onBeforeUnmount(() => {
 
 .tree-prob { flex: none; border: 1px solid var(--line); border-radius: 13px; background: #fff; overflow: hidden; transition: border-color .15s; }
 .tree-prob:hover { border-color: #CFDAF3; }
-.tp-head { display: flex; align-items: center; gap: 10px; padding: 10px 12px; background: #FAFBFE; }
+.tp-head { display: flex; align-items: center; gap: 10px; padding: 10px 10px 10px 12px; background: #FAFBFE; }
 .tp-toggle { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; border: 0; background: transparent; padding: 0; text-align: left; }
 .tp-title { font-weight: 700; font-size: 13.5px; flex: 1; min-width: 0; }
 .tp-caret { color: var(--ink-3); flex: none; }
+.del-btn { width: 30px; height: 30px; border-radius: 8px; border: 1px solid #E6EBF4; background: #fff; color: #98A3B7; display: inline-flex; align-items: center; justify-content: center; flex: none; cursor: pointer; transition: background .15s, border-color .15s, color .15s; }
+.del-btn:hover { background: var(--red-bg); border-color: #F3C4BF; color: #D84A3F; }
+.del-btn:focus-visible { outline: 2px solid rgba(61, 99, 245, .35); outline-offset: 1px; }
 .tp-body { padding: 8px 12px 10px 14px; border-top: 1px solid var(--line-2); display: flex; flex-direction: column; gap: 8px; }
 
 .leaf-row { display: flex; gap: 10px; align-items: flex-start; }

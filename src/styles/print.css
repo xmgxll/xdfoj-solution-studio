@@ -59,8 +59,12 @@ body {
   width: 210mm;
   height: 297mm;
   overflow: hidden;
-  color: #ffffff;
-  background-color: #16264E;
+  color: #1B2437;
+  background-color: #FFFFFF;
+}
+.cover-page::before {
+  content: ""; position: absolute; top: 0; left: 0; right: 0; height: 2.2mm;
+  background: #3D63F5;
 }
 
 /* 封面叠加层：绝对定位盖满第 1 页（相对 .pagedjs_page），不占正文流，保证 210×297mm 全出血 */
@@ -72,79 +76,76 @@ body {
   z-index: 30;
 }
 .cover-layer .cover-page { width: 100%; height: 100%; }
-.cover-deco { display: none; }
 .cover-inner {
   position: relative;
   z-index: 2;
   height: 100%;
-  padding: 22mm 22mm 20mm;
+  padding: 12.5mm 15mm 11.6mm;
   display: flex;
   flex-direction: column;
 }
-.cover-top { display: flex; align-items: center; justify-content: space-between; }
-.cover-brand { display: flex; align-items: center; gap: 9pt; }
+.cover-top { display: flex; align-items: center; justify-content: space-between; gap: 8mm; }
+.cover-brand { display: flex; align-items: center; gap: 3.6mm; }
 .cover-logo {
-  width: 30pt; height: 30pt; border-radius: 9pt;
+  width: 10.7mm; height: 10.7mm; border-radius: 3.1mm; flex: none;
   background: #3D63F5;
   display: flex; align-items: center; justify-content: center;
-  font-size: 16pt; font-weight: 800; color: #fff;
+  font-size: 16.4pt; font-weight: 800; color: #FFFFFF;
 }
-.cover-brand b { display: block; font-size: 12pt; font-weight: 800; letter-spacing: .5pt; line-height: 1.25; }
-.cover-brand span { display: block; font-size: 7pt; letter-spacing: 1.6pt; color: rgba(255, 255, 255, .55); margin-top: 1pt; }
+.cover-brand-text b { display: block; font-size: 13.9pt; font-weight: 800; letter-spacing: .5pt; line-height: 1.2; color: #16264E; }
+.cover-brand-text span { display: block; font-size: 9.5pt; letter-spacing: .35pt; color: #8E97AB; margin-top: .9mm; }
 .cover-badge {
-  font-size: 8pt; font-weight: 700; letter-spacing: .8pt;
-  padding: 4pt 10pt; border-radius: 20pt;
-  border: 0.7pt solid rgba(255, 255, 255, .28);
-  background: rgba(255, 255, 255, .08);
-  color: rgba(255, 255, 255, .86);
+  display: inline-flex; align-items: center; flex: none;
+  height: 8.9mm; padding: 0 4mm; border-radius: 20pt;
+  border: 0.6pt solid #E5E9F1;
+  background: #FAFBFD;
+  color: #5C6780;
+  font-size: 9.5pt; font-weight: 700; letter-spacing: .4pt; white-space: nowrap;
 }
 
-.cover-main { margin-top: auto; margin-bottom: auto; padding-top: 14mm; }
+.cover-main { margin-top: 32mm; margin-bottom: auto; }
 .cover-kicker {
-  font-size: 8.5pt; font-weight: 700; letter-spacing: 2.2pt;
-  color: rgba(255, 255, 255, .62); margin-bottom: 12pt;
+  font-size: 11.4pt; font-weight: 800; letter-spacing: 2.4pt;
+  color: #3D63F5; margin-bottom: 5.3mm;
 }
-.cover-kicker span { margin: 0 4pt; color: #8FB0FF; }
 .cover-title {
   margin: 0;
-  font-size: 34pt;
+  font-size: 39pt;
   font-weight: 800;
-  line-height: 1.32;
+  line-height: 1.33;
   letter-spacing: -0.4pt;
-  color: #ffffff;
+  color: #16264E;
   word-break: break-word;
 }
 .cover-sub {
-  margin-top: 10pt;
-  font-size: 13pt;
+  margin-top: 4.5mm;
+  font-size: 13.9pt;
   font-weight: 500;
-  color: rgba(226, 234, 255, .86);
-  letter-spacing: .3pt;
+  color: #5C6780;
+  letter-spacing: .2pt;
 }
-.cover-line {
-  width: 46pt; height: 3.5pt; border-radius: 3pt;
-  background: #5C7CFF;
-  margin: 18pt 0 14pt;
+.cover-rule {
+  width: 17mm; height: 1.3mm; border-radius: .7mm;
+  background: #3D63F5;
+  margin: 7.6mm 0 5.8mm;
 }
-.cover-tags { display: flex; flex-wrap: wrap; gap: 6pt; }
+.cover-tags { display: flex; flex-wrap: wrap; gap: 2.7mm; }
 .cover-tags span {
-  font-size: 9pt; font-weight: 700;
-  padding: 3.5pt 11pt; border-radius: 16pt;
-  background: rgba(255, 255, 255, .11);
-  border: 0.6pt solid rgba(255, 255, 255, .2);
-  color: rgba(255, 255, 255, .92);
+  height: 9.8mm; display: inline-flex; align-items: center;
+  padding: 0 4mm; border-radius: 3.1mm;
+  background: #F5F7FC; border: 0.55pt solid #E7ECF6;
+  color: #45516B; font-size: 10.7pt; font-weight: 600;
 }
 .cover-stats {
-  display: flex; gap: 26pt; margin-top: 20pt;
-  padding-top: 14pt; border-top: 0.6pt solid rgba(255, 255, 255, .16);
+  display: flex; gap: 15mm; margin-top: 8.9mm;
+  padding-top: 5.8mm; border-top: 0.6pt solid #E5E9F1;
 }
-.cover-stats b { display: block; font-size: 15pt; font-weight: 800; line-height: 1.25; color: #fff; }
-.cover-stats span { display: block; font-size: 8pt; color: rgba(255, 255, 255, .58); margin-top: 1pt; }
+.cover-stats b { display: block; font-size: 21.4pt; font-weight: 800; line-height: 1.2; color: #16264E; }
+.cover-stats span { display: block; font-size: 10.1pt; color: #8E97AB; margin-top: 1.3mm; white-space: nowrap; }
 
-.cover-bottom { display: flex; align-items: flex-end; justify-content: space-between; }
-.cover-bottom b { display: block; font-size: 12pt; font-weight: 800; color: #fff; }
-.cover-bottom span { display: block; font-size: 9pt; color: rgba(255, 255, 255, .62); margin-top: 2pt; }
-.cover-foot-note { text-align: right; font-size: 8pt; line-height: 1.7; color: rgba(255, 255, 255, .48); letter-spacing: .3pt; }
+.cover-bottom { display: flex; align-items: flex-end; justify-content: flex-start; padding-top: 5.3mm; border-top: 0.6pt solid #E5E9F1; }
+.cover-bottom b { display: block; font-size: 14.5pt; font-weight: 800; color: #16264E; line-height: 1.3; }
+.cover-bottom span { display: block; font-size: 10.7pt; color: #8E97AB; margin-top: .9mm; }
 
 /* ============================== 目录 ============================== */
 

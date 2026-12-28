@@ -256,7 +256,8 @@ async function exportToPdf() {
     setSelected(ids)
     showExport.value = false
     toast(`已选 ${ids.length} 题，进入导出中心`)
-    router.push({ name: 'export' })
+    const title = String(training.value?.title || '').trim()
+    router.push({ name: 'export', query: title ? { from: 'training', title } : {} })
   } catch (e) {
     exportError.value = e.message || '准备导出 PDF 失败'
   } finally {

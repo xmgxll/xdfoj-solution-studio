@@ -61,32 +61,31 @@ async function fetchLiveStatement(ojId) {
 /* ---------------- 各区块 HTML ---------------- */
 
 function coverHtml(job, ctx) {
-  const { layout, probCount, solCount, tags } = ctx
+  const { layout, probCount, solCount, langCount, tags } = ctx
   return `
   <section class="cover-page doc">
     <div class="cover-inner">
       <div class="cover-top">
         <div class="cover-brand">
           <span class="cover-logo">解</span>
-          <div><b>题解工坊</b><span>XDFOJ SOLUTION STUDIO</span></div>
+          <div class="cover-brand-text"><b>题解工坊</b><span>XDFOJ 题解系统</span></div>
         </div>
-        <span class="cover-badge">内部讲义 · 请勿外传</span>
+        <span class="cover-badge">内部资料</span>
       </div>
       <div class="cover-main">
-        <div class="cover-kicker">COURSE HANDOUT <span>·</span> 课堂题解讲义</div>
+        <div class="cover-kicker">课堂题解讲义</div>
         <h1 class="cover-title">${esc(layout.lectureTitle || '题解讲义')}</h1>
         ${layout.subtitle ? `<div class="cover-sub">${esc(layout.subtitle)}</div>` : ''}
-        <div class="cover-line"></div>
+        <div class="cover-rule"></div>
         <div class="cover-tags">${tags.map((t) => `<span>${esc(t)}</span>`).join('')}</div>
         <div class="cover-stats">
-          <div><b>${probCount}</b><span>道精选题目</span></div>
-          <div><b>${solCount}</b><span>种解法讲解</span></div>
-          <div><b>C++ / Python</b><span>双语言参考代码</span></div>
+          <div><b>${probCount}</b><span>道题目</span></div>
+          <div><b>${solCount}</b><span>种解法</span></div>
+          ${langCount ? `<div><b>${langCount}</b><span>种参考代码语言</span></div>` : ''}
         </div>
       </div>
       <div class="cover-bottom">
         <div><b>${esc(layout.teacher || '')}</b><span>${esc(layout.date || '')}</span></div>
-        <div class="cover-foot-note">新东方 · 内部资料<br/>Designed by 题解工坊</div>
       </div>
     </div>
   </section>`
@@ -343,6 +342,17 @@ async function run() {
     const tags = [...tagCount.entries()].sort((a, b) => b[1] - a[1]).slice(0, 6).map((x) => x[0])
     if (!tags.length) tags.push('题解讲义', '课堂讲义')
     const solCount = items.reduce((n, it) => n + countSelectedSolutions(job, it.p.id), 0)
+    const langs = new Set()
+    for (const it of items) {
+      for (const { s } of it.sols) {
+        const sb = job.blocks?.[it.p.id]?.solutions?.[s.id]
+        if (!sb?.code) continue
+        for (const c of s.codes || []) {
+          if ((c.code || '').trim()) langs.add(normalizeLang(c.lang))
+        }
+      }
+    }
+    const langCount = langs.size
     let coverMarkup = ''
 
     // 每个 section 都放在顶层（不要套一层 .doc 容器）：Paged.js 只对顶层节点做分页切分。
@@ -351,7 +361,7 @@ async function run() {
     const html = []
     if (layout.showCover) {
       html.push('<section class="cover-spacer doc" aria-hidden="true"></section>')
-      coverMarkup = coverHtml(job, { layout, probCount: items.length, solCount, tags })
+      coverMarkup = coverHtml(job, { layout, probCount: items.length, solCount, langCount, tags })
     }
     if (layout.showToc) html.push(tocHtml(job, items))
     items.forEach((it, idx) => html.push(problemHtml(job, it.p, idx, it.sols, assetUrls, it.stmtError)))
