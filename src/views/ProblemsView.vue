@@ -7,7 +7,7 @@ import {
 } from '../lib/store'
 import { DIFFICULTIES, DIFF_COLORS, diffBadgeClass, fmtTime, readLS, writeLS, downloadBlob, pad2 } from '../lib/utils'
 import { exportPackage } from '../lib/package'
-import { getRecentImports, ensureCatalog, syncCatalog, getCatalogStatus } from '../lib/api'
+import { ensureCatalog, syncCatalog, getCatalogStatus } from '../lib/api'
 import Icon from '../components/Icon.vue'
 import ProblemFormModal from '../components/ProblemFormModal.vue'
 import ImportOjModal from '../components/ImportOjModal.vue'
@@ -316,8 +316,6 @@ onBeforeUnmount(() => {
   document.removeEventListener('click', closeMenu)
   clearTimeout(pollTimer)
 })
-
-const recentImports = computed(() => getRecentImports().slice(0, 3))
 </script>
 
 <template>
@@ -596,16 +594,6 @@ const recentImports = computed(() => getRecentImports().slice(0, 3))
             <button class="btn btn-sm" type="button" :disabled="page >= totalPages" @click="page = totalPages">末页</button>
           </div>
         </div>
-
-        <div v-if="recentImports.length" class="recent-imports card">
-          <div class="ri-title"><Icon name="clock" :size="15" /> 最近从 OJ 导入</div>
-          <div v-for="(r, i) in recentImports" :key="i" class="ri-item">
-            <span class="oj-chip">{{ r.ojId || '—' }}</span>
-            <span class="grow ellipsis">{{ r.title || (r.status === 'ok' ? '已导入' : '导入失败') }}</span>
-            <span class="badge" :class="r.status === 'ok' ? 'b-green' : 'b-red'">{{ r.status === 'ok' ? '成功' : '失败' }}</span>
-            <span class="muted ri-time">{{ fmtTime(r.at) }}</span>
-          </div>
-        </div>
       </section>
     </div>
 
@@ -752,11 +740,6 @@ const recentImports = computed(() => getRecentImports().slice(0, 3))
 
 .empty { padding: 60px 20px; }
 .reset-inline { border: 0; background: transparent; padding: 0; font-size: inherit; }
-
-.recent-imports { padding: 14px 18px; }
-.ri-title { display: flex; align-items: center; gap: 6px; font-weight: 700; font-size: 13px; color: var(--ink-2); margin-bottom: 8px; }
-.ri-item { display: flex; align-items: center; gap: 10px; padding: 7px 0; border-top: 1px solid var(--line-2); font-size: 13px; }
-.ri-time { font-size: 12px; white-space: nowrap; }
 
 /* 悬浮操作条 */
 .float-bar {

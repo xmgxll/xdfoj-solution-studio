@@ -3,7 +3,7 @@ import { ref, reactive, watch, computed } from 'vue'
 import Modal from './Modal.vue'
 import Icon from './Icon.vue'
 import { state } from '../lib/store'
-import { importProblemFromOj, pushRecentImport, testOjConnection, fetchOjProblemList } from '../lib/api'
+import { importProblemFromOj, testOjConnection, fetchOjProblemList } from '../lib/api'
 import { extractOjId, diffBadgeClass } from '../lib/utils'
 
 const props = defineProps({ modelValue: { type: Boolean, default: false } })
@@ -124,12 +124,10 @@ async function runImportIds(ids) {
       item.status = 'ok'
       item.message = (r.created ? '已导入（仅登记题号）' : '已在题库（题解保留）') + ` · ${title}`
       okCount++
-      pushRecentImport({ ojId: item.id, title, mode: isDemo.value ? 'demo' : 'api', status: 'ok' })
       emit('done', r.problem)
     } catch (e) {
       item.status = 'error'
       item.message = e.message || String(e)
-      pushRecentImport({ ojId: item.id, title: '', mode: isDemo.value ? 'demo' : 'api', status: 'error' })
     }
   }
   running.value = false

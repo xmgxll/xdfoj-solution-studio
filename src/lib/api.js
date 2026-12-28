@@ -1,7 +1,7 @@
 // 前端与本地 Node 服务的通信：设置、XDFOJ 题面实时获取、题号登记、OJ 全量题目目录同步
 // 重要：题面不落库，只缓存在 state.statements（内存），刷新页面即丢弃，下次打开重新从 OJ 取。
 import { state, addProblem, stmtKey, setCatalog } from './store'
-import { nowISO, readLS, writeLS } from './utils'
+import { nowISO } from './utils'
 
 async function jsonFetch(url, options = {}) {
   const res = await fetch(url, options)
@@ -199,15 +199,4 @@ export async function syncCatalog({ auto = true } = {}) {
 
 export async function getCatalogStatus() {
   return jsonFetch('/api/catalog/status')
-}
-
-export function pushRecentImport(entry) {
-  const list = readLS('studio:recentImports', [])
-  list.unshift({ at: nowISO(), ...entry })
-  writeLS('studio:recentImports', list.slice(0, 12))
-  return readLS('studio:recentImports', [])
-}
-
-export function getRecentImports() {
-  return readLS('studio:recentImports', [])
 }
