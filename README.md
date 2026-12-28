@@ -5,6 +5,7 @@
 - **全量题目自动同步**：进入题库页自动把 XDFOJ 全部题目（多页拉取，实测约 4474 题）登记进本地题库并更新题号；同时缓存一份轻量 **OJ 题目目录**（题号 / 标题 / 难度 / 知识点 / 通过数，来自列表接口，不含题面正文）用于题库页展示、搜索与分页。6 小时内重复进入不重复拉取，只把缺失的题号补登记进题库；也可在侧栏手动「同步全部 OJ 题目」。
 - **题面不落库**：本地硬盘数据库的 `problems.json` 只保存 `id / ojId / createdAt / updatedAt` 四个字段；完整题面（描述、输入输出、样例、提示等）只在本次会话内存中缓存，刷新页面即丢弃，编辑 / 导出时重新从 OJ 获取。OJ 暂时不可用时页面显示「题面获取失败 · 重试」，已写好的题解不受影响；导出会降级为黄色提示 + 仅本地题解内容。
 - **数据存在本机硬盘**：题库、题解、预设、图片与 OJ 题目目录保存在本机硬盘 `server/data/studio/`（JSON 文件 + `assets/`），**清除浏览器缓存 / 站点数据或更换浏览器都不会丢**；旧版存在浏览器 IndexedDB 里的数据会在首次启动时自动迁移到硬盘库并清理旧库。后端只是一个很薄的本地 Node 服务（端口 `3789`，只监听 `127.0.0.1`），负责托管前端页面、读写硬盘数据库 + 代理转发 XDFOJ API（避免跨域 / 不暴露 Token 到页面）。
+- **新东方 OJ 教师登录与团队页面**：题解工坊是给老师用的教学工具。在「团队」页一键读取本机 Edge / Chrome 里已登录的新东方 OJ **教师账号**会话（新东方统一身份认证 E2 登录，不在工具里输入账号密码），代理读取 `code.xdf.cn` 教师账号下的团队列表与团队详情（主页简介 / 成员 / 公告 / 题目 / 训练 / 比赛），并支持按关键字、团队类型、「我创建的」筛选与排序。
 - **开箱即用**：默认直连**真实 XDFOJ 接口**（题面与列表接口公开可读，无需 Token），首次启动内置 8 道示例题号与 10 份题解，并自动同步全量 OJ 题目；在「设置」里打开「演示模式」可切到内置示例题面（内置 6 题）。
 
 ---
@@ -13,10 +14,12 @@
 
 | 页面 | 路径 | 能力 |
 | --- | --- | --- |
-| 题库 | `/problems` | 顶部导航收敛为 **题库 / 导出中心 / 设置** 三项（题解编辑页只从题库行进入，数据包在设置页内，不在导航单独占一项）；**进入题库页自动同步 XDFOJ 全部题目**（服务端多页并发拉取约 4474 题并登记题号、写入硬盘库；侧栏同步卡片实时显示「正在同步全部题目：第 x/9 页 · 已获取 N/4474 题」，完成后提示并刷新题库；6 小时内再次进入只补登记缺失题号；也可手动点「同步全部 OJ 题目」）；题目目录元数据（标题 / 难度 / 知识点）缓存自 OJ 列表接口，完整题面仍实时获取、不落库；表格 / 网格视图 **分页浏览**（20 / 50 / 100 条/页，自动记忆页码与每页条数，并记住视图模式）；按状态（全部题目 / 已有题解 / 待补充题解 / 最近编辑）、难度、知识点筛选 + 题号/标题/知识点搜索 + 排序（最近更新 / 最近添加 / 按题号 / 按难度 / 按解法数）；「全选」= 全选当前页；表格勾选后底部悬浮条直接「导出 PDF 题解」「导出数据包」；**题号全部由 XDFOJ 自动同步（只读），页面不提供手动添加题号、修改题号或「从 OJ 导入」入口**；表格行尾不再有 `···` 更多菜单，操作列只保留一个「写题解 / 编辑题解」按钮（网格视图同样只有这一个按钮）；页面头部不再堆叠按钮，同步仅保留侧栏「同步全部 OJ 题目」 |
+| 题库 | `/problems` | 顶部导航收敛为 **题库 / 团队 / 导出中心 / 设置** 四项（题解编辑页只从题库行进入，数据包在设置页内，不在导航单独占一项）；**进入题库页自动同步 XDFOJ 全部题目**（服务端多页并发拉取约 4474 题并登记题号、写入硬盘库；侧栏同步卡片实时显示「正在同步全部题目：第 x/9 页 · 已获取 N/4474 题」，完成后提示并刷新题库；6 小时内再次进入只补登记缺失题号；也可手动点「同步全部 OJ 题目」）；题目目录元数据（标题 / 难度 / 知识点）缓存自 OJ 列表接口，完整题面仍实时获取、不落库；表格 / 网格视图 **分页浏览**（20 / 50 / 100 条/页，自动记忆页码与每页条数，并记住视图模式）；按状态（全部题目 / 已有题解 / 待补充题解 / 最近编辑）、难度、知识点筛选 + 题号/标题/知识点搜索 + 排序（最近更新 / 最近添加 / 按题号 / 按难度 / 按解法数）；「全选」= 全选当前页；表格勾选后底部悬浮条直接「导出 PDF 题解」「导出数据包」；**题号全部由 XDFOJ 自动同步（只读），页面不提供手动添加题号、修改题号或「从 OJ 导入」入口**；表格行尾不再有 `···` 更多菜单，操作列只保留一个「写题解 / 编辑题解」按钮（网格视图同样只有这一个按钮）；页面头部不再堆叠按钮，同步仅保留侧栏「同步全部 OJ 题目」 |
 | 题解编辑 | `/problems/:id/edit` | 左侧**实时题面**（从 OJ 获取，含加载中 / 失败重试 / 刷新题面；显示题面实时来自 XDFOJ 的获取时间）；右侧多解法标签页（新增 / 删除 / 重命名解法；题解右上角有直接的「删除解法」按钮，点击后需在确认框二次确认）；**未写过题解的题目点进来只是空白草稿「新解法（未保存）」，不落库；输入内容后自动保存才创建记录**，点「添加解法」同样只开新草稿；删除最后一个解法后回到空白草稿，不自动生成空题解；**题解名称、解题思路、参考代码三项必填**，缺任意一项时自动保存与手动保存都会被拦截（顶部状态提示缺少项，字段旁给出红色提醒），不写库；每个解法包含思路（Markdown）、复杂度、C++ / Python 参考代码（CodeMirror 语法高亮 + 语言切换）、易错点 / 备注；**Markdown 与富文本（Word 友好）两种编辑模式可切换**（wangEditor，内容互相转换）；输入即自动保存，顶部显示「已自动保存 HH:MM」 |
 | 导出中心 | `/export` | 默认对题库勾选的题生成讲义；逐题勾选要包含的内容块：**题目信息、题目描述、输入输出、样例、提示，以及每个解法的思路 / 复杂度 / 参考代码 / 易错点**；导出模板：学生版 / 完整版 / 仅题解；「封面与版式」弹窗可改讲义标题、副标题、署名、日期、水印文字、页眉文字及开关；右侧实时分页预览（Paged.js 排版时实时拉取题面；封面全出血、自动目录带页码、页眉页脚、水印）；导出 PDF（走打印对话框）或保存为预设 |
 | 数据包与设置 | `/settings` | 顶部导航「设置」直达本页（数据包 + API 在同一页左右两栏 + 底部「本地数据存储」栏，不再单独设「数据包」导航）；底部存储栏显示硬盘数据目录（`server/data/studio`）、占用大小与文件数，提示「清除浏览器缓存不丢失」；数据包 v2（zip = manifest + problems + assets，**只含题号 / 时间戳 / 题解，只打包有题解的题目，不含题面**）**导出 / 导入（合并或覆盖）**，导出范围仅「全部有题解的题目 / 已选题目」，兼容读取 v1 旧包（忽略旧包题面与题单字段）；XDFOJ API 配置（Base URL、鉴权方式、请求头/Query、Token、题面接口路径、题号参数名等）与「测试连接」；演示模式开关；恢复示例数据 |
+| 团队 | `/teams` | **教师登录**（未登录时展示登录面板：一键「读取本机浏览器教师登录态」自动读取本机 Edge / Chrome 的 `code.xdf.cn` 教师会话并保存到本机；也可展开「改用令牌登录」粘贴 `localStorage.token` 兜底；不提供账号密码输入，教师账号走新东方统一身份认证 E2）；登录后顶部栏显示教师姓名、学校与头像；展示该教师账号在新东方 OJ 的全部团队（实测 32 个：13 个我创建的 / 19 个我加入的 / 1888 成员人次），统计卡片 + 搜索（名称 / 简称 / 简介 / 队长）+ 类型筛选（全部 / 公开 / 保护 / 私有）+「我创建的」+ 排序（最新创建 / 成员数 / 名称），点击卡片进入团队详情；可刷新、退出登录 |
+| 团队详情 | `/teams/:gid` | 团队头部（封面、头像、名称、公开 / 保护 / 私有、我的身份、成员 / 训练 / 比赛 / 题目统计、简介、队长）与「在 XDFOJ 打开团队」外链；标签页：**团队主页**（团队简介 Markdown 渲染 + 团队信息卡：类型 / 队长 / 成员数 / 创建时间 / 简称 / 我的身份）、**成员**（头像、昵称、账号、角色徽章、加入时间，分页每页 12 人）、**公告**（标题 + 作者 + 时间 + Markdown 正文，分页每页 5 条）、**题目**（团队题目列表 / 空状态提示）、**训练**（分类、截断简介、题目数、完成人次、作者、时间、去训练外链，分页每页 10 条）、**比赛**（已结束 / 进行中 / 未开始、起止时间、时长、作者、查看比赛外链，分页每页 10 条）；各标签懒加载并缓存，无数据有空状态，未登录 / 登录过期给出重新登录入口 |
 | PDF 排版 | `/print` | 独立打印页面，供导出预览 iframe 与直接打印使用（`/print?run=1` 自动弹出打印框）；排版前从硬盘库读取题目与题解（`loadState`），按 job 中的本地题目 id 找到题号，并发实时请求题面；图片用 `/api/db/assets/:id`；失败时在题解上方显示黄色 `.stmt-warn` 提示并继续排版本地题解 |
 
 ---
@@ -31,7 +34,7 @@
   - 代码：`codemirror` 6 + `@codemirror/lang-cpp` / `@codemirror/lang-python` + `one-dark` 主题
 - **PDF 排版**：`pagedjs` 0.5（浏览器端 A4 分页预览）；实际导出走浏览器打印（`window.print()`，在 Edge/Chrome 打印框选「另存为 PDF」并勾选「背景图形」），Chromium 的 `page.pdf({ printBackground: true, preferCSSPageSize: true })` 实测一致
 - **数据包**：`jszip`
-- **本地服务**：原生 Node（`http`，无框架），`server/index.mjs` + `server/store.mjs`；提供 `/api/health`、`/api/settings`、`/api/oj/test`、`/api/oj/problem`、`/api/oj/list`、`/api/proxy-image`、硬盘数据库 `/api/db/state`、`/api/db/info`、`/api/db/batch`、`/api/db/asset`（上传/读取）、`/api/catalog`、`/api/catalog/status`、`/api/catalog/sync`（全量多页同步）与静态资源托管
+- **本地服务**：原生 Node（`http`，无框架），`server/index.mjs` + `server/store.mjs`；提供 `/api/health`、`/api/settings`、`/api/oj/test`、`/api/oj/problem`、`/api/oj/list`、`/api/proxy-image`、硬盘数据库 `/api/db/state`、`/api/db/info`、`/api/db/batch`、`/api/db/asset`（上传/读取）、`/api/catalog`、`/api/catalog/status`、`/api/catalog/sync`（全量多页同步）、新东方 OJ 教师登录 `/api/oj/auth`（GET 状态 / POST `browser` 读取本机浏览器 / POST `token` 令牌登录 / POST `logout`）与团队代理 `/api/oj/teams`、`/api/oj/teams/:gid` 及 `/members`、`/announcements`、`/problems`、`/trainings`、`/contests` 与静态资源托管；读取本机浏览器会话依赖 `classic-level`（复制 Edge / Chrome 的 LevelDB 快照，只取 `code.xdf.cn` 的键）
 - **自检**：`playwright-core` 驱动本机 Edge 无头模式（脚本在 `.qc/`，已 gitignore，不进仓库）
 
 ---
@@ -49,20 +52,23 @@ Solution Studio/
 │  ├─ store.mjs              # 本地硬盘数据库：JSON 文件 + 原子写 + 批量 batch + 资源存储
 │  ├─ demo-problems.mjs      # 演示模式 6 道 OJ 示例题面
 │  ├─ config.example.json    # 配置样例（真实配置写到 server/data/config.json，已被 gitignore）
-│  └─ data/                  # 运行时生成（不进仓库）：config.json、server.log、studio/ 硬盘数据库
+│  └─ data/                  # 运行时生成（不进仓库）：config.json、oj-auth.json（教师登录态，含令牌，严禁提交/外泄）、server.log、studio/ 硬盘数据库
 └─ src/
-   ├─ main.js / router.js / App.vue     # 入口、路由、侧边栏布局
+   ├─ main.js / router.js / App.vue     # 入口、路由、侧边栏布局（顶栏含 OJ 教师身份）
    ├─ views/
    │  ├─ ProblemsView.vue     # 题库
    │  ├─ EditView.vue         # 题解编辑
    │  ├─ ExportView.vue       # 导出中心
    │  ├─ SettingsView.vue     # 数据包与设置
+   │  ├─ TeamsView.vue        # 团队列表 + 教师登录面板
+   │  ├─ TeamDetailView.vue   # 团队详情（主页/成员/公告/题目/训练/比赛）
    │  └─ PrintView.vue        # /print 独立排版页
    ├─ components/             # Modal、ImportOjModal、LayoutDialog、ProblemFormModal、
    │                          # MarkdownEditor、RichEditor、CodeEditor、ToastHost、Icon
    ├─ lib/
    │  ├─ remotedb.js          # 前端访问本地硬盘库的 HTTP 客户端（/api/db/*）
    │  ├─ legacy.js            # 旧版浏览器 IndexedDB → 硬盘库一次性迁移
+   │  ├─ teams.js             # 新东方 OJ 教师登录态与团队接口客户端、团队常量与格式化工具
    │  ├─ store.js             # 全局响应式状态 + 读写封装；state.statements 为题面内存缓存（不落库），state.catalog 为 OJ 题目目录
    │  ├─ seed.js              # 8 道示例题号 + 10 份题解（不含任何题面）
    │  ├─ markdown.js          # markdown-it + KaTeX + highlight.js，图片转 blob 资产
@@ -124,6 +130,35 @@ npm run dev:all        # 同时起 server(3789) 与 vite(5173)，vite 把 /api �
 
 ---
 
+## 新东方 OJ 教师登录与团队
+
+题解工坊是给老师用的教学工具。团队页面使用**新东方 OJ 教师账号**（`code.xdf.cn`）读取团队信息，不提供账号密码登录框：
+
+1. **登录方式**：教师账号通过新东方统一身份认证（E2）登录。请先在 Microsoft Edge（或 Google Chrome）中打开 `https://code.xdf.cn/oj/` 并完成教师账号登录，然后回到题解工坊「团队」页点击「读取本机浏览器教师登录态」。
+   - 服务端用 `classic-level` 复制一份浏览器配置目录里的 LevelDB 快照，只读取 `code.xdf.cn` 的 `localStorage.token` 与 `userInfo`，校验 `isTeacher === "1"` 且 JWT 未过期后，再调用 OJ `/get-group-list?onlyMine=true` 验证账号有效，最后写入本机 `server/data/oj-auth.json`（`method: "browser"`、`source: "Edge · Default"` 等来源信息）。
+   - 兜底：登录面板展开「读取失败？改用令牌登录」，粘贴在已登录新东方 OJ 页面控制台执行 `localStorage.getItem('token')` 得到的令牌，服务端校验教师身份后保存（`method: "token"`）。
+   - 读取到的教师会话只保存在本机硬盘 `server/data/oj-auth.json`（`server/data/` 已被 gitignore），**令牌不会返回给前端页面、不写日志、不提交仓库**；`GET /api/oj/auth` 只返回教师公开资料（`uid / username / nickname / avatar / email / school / isTeacher / titleName` 等）与登录方式 / 来源 / 过期时间。
+   - 令牌过期后（当前实测账号有效期约 1 天），团队接口会返回 `401 NEED_LOGIN`，页面给出重新登录提示：先在 Edge 重新登录新东方 OJ，再点击「读取本机浏览器教师登录态」即可刷新；也可在团队页右上角「退出登录」清除本机会话。
+2. **团队接口**（全部由本地服务携带已保存的教师令牌转发到 `https://code.xdf.cn/api/oj`，前端不接触令牌）：
+
+| 本地接口 | 上游 OJ 接口 | 说明 |
+| --- | --- | --- |
+| `GET /api/oj/auth` | — | 当前教师登录态（不含令牌） |
+| `POST /api/oj/auth/browser` | `/get-group-list?onlyMine=true`（校验） | 读取本机 Edge / Chrome 教师会话并保存 |
+| `POST /api/oj/auth/token` | 同上（校验） | 粘贴 `localStorage.token` 登录 |
+| `POST /api/oj/auth/logout` | — | 删除 `oj-auth.json` |
+| `GET /api/oj/teams?limit=100` | `/get-group-list?onlyMine=true` | 我创建 / 我加入的全部团队（含 `id / name / shortName / brief / auth / memberCount / gmtCreate / owner / username / nickname` 等） |
+| `GET /api/oj/teams/:gid` | `/get-group-detail?gid=` + `/get-group-access?gid=` + `/get-group-auth?gid=` | 团队详情、简介、我的角色（`userAuth`：3 正式成员 / 4 管理员 / 5 队长）与访问权限 |
+| `GET /api/oj/teams/:gid/members?page=&limit=` | `/group/get-member-list?gid=` | 团队成员（昵称 / 账号 / 角色 / 加入时间） |
+| `GET /api/oj/teams/:gid/announcements?page=&limit=` | `/group/get-announcement-list?gid=` | 团队公告（Markdown 正文） |
+| `GET /api/oj/teams/:gid/problems?page=&limit=` | `/group/get-problem-list?gid=`（空时回退 `/group/get-admin-problem-list`） | 团队题目 |
+| `GET /api/oj/teams/:gid/trainings?page=&limit=` | `/group/get-training-list?gid=` | 团队训练（简介服务端截断至 300 字符，前端去 Markdown / 未闭合代码块） |
+| `GET /api/oj/teams/:gid/contests?page=&limit=` | `/group/get-contest-list?gid=` | 团队比赛（含起止时间 / 时长 / 状态，兼容两种时间格式） |
+
+3. **约定**：团队类型 `auth`：`1` 公开 / `2` 保护 / `3` 私有；成员角色 `auth`：`1` 申请中 / `2` 已拒绝 / `3` 正式成员 / `4` 团队管理员 / `5` 队长。未登录 / 过期统一 HTTP `401 { ok:false, code:"NEED_LOGIN" }`；上游业务错误返回 HTTP `502 { ok:false, code:"OJ_ERROR", error }`（如团队不存在或封禁）；团队页对未登录、空数据、无效团队都有独立状态，不白屏。
+
+---
+
 ## 数据存储与数据包
 
 - **本地硬盘数据库（`server/data/studio/`，不进 Git）**：由本地 Node 服务读写，**不依赖浏览器存储**，清除浏览器缓存 / 站点数据、换浏览器都不会丢：
@@ -166,6 +201,11 @@ npm run dev:all        # 同时起 server(3789) 与 vite(5173)，vite 把 /api �
   - 选中 2 题导出数据包：zip 只含 2 题 / 2 个解法且无任何题面字段；导出中心预览 5 页；`/print` 生成 5 页 PDF（约 711 KB）；设置页存储栏显示 `server\data\studio`、占用约 1.0 MB、提示清除浏览器缓存不丢失；
   - 服务端：模拟本地题库缺 `oj-c1n02` 题号后 `POST /api/catalog/sync {auto:true}` 在 TTL 内只补登记 1 条且不重复拉取；图片资源 `/api/db/asset` 上传 / 读取字节一致。
 - 历史自检：`qa1`–`qa7`（基础五页面渲染、PDF 12 页排版、富文本 / 数据包、演示模式导入、真实接口题面、旧 v1→v2 迁移、导航精简与自动同步题面等，对应旧存储架构）。
+- `qa9.mjs` **教师登录 + 团队页面专项**（真实 OJ 教师账号，全部通过、0 业务报错）：
+  - 服务端：`/api/oj/auth` 返回 `loggedIn=true`、教师身份（徐茂公 / 福州学校 / `isTeacher=1`）且不泄露令牌；32 个团队（13 个我创建的 / 19 个我加入的 / 1888 成员人次）；团队 1522 详情（37 人 / 队长 `userAuth=5`）、不存在的团队 999999 返回 502 清晰错误；成员分页（37 人 / 每页 12，翻页数据不同）、训练分页（113 条 / 每页 10，翻页不同）、比赛 5 场、公告 2 条、团队题目空态；无效令牌被 400 拒绝且不覆盖现有登录态；
+  - 登录流程：退出后 `oj-teams` 返回 401 `NEED_LOGIN`，页面展示「新东方 OJ · 教师登录」面板（无账号密码输入框，可展开令牌兜底 textarea + 禁用态按钮），点击「读取本机浏览器教师登录态」自动读取本机 Edge 教师会话并恢复 32 个团队 / 顶栏教师身份；
+  - 团队列表页：导航 4 项且「团队」激活、顶栏显示「徐茂公 · 福州学校 · 教师」、32 张团队卡片、统计卡、搜索「PAC」命中 1 个、无结果空态、类型筛选私有 17 个、「我创建的」13 个、按成员数排序递减；
+  - 团队详情页：1522 头部 / 统计 / 标签计数（且「团队主页」无空计数圆点）/ 简介与信息卡 / XDFOJ 外链，成员、训练、比赛分页与翻页，题目与公告空态；1067 保护团队 Markdown 简介与 2 条富文本公告渲染；从团队切回题库无回归。
 
 ---
 

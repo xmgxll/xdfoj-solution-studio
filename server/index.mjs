@@ -5,8 +5,10 @@
 import http from 'node:http'
 import fs from 'node:fs'
 import fsp from 'node:fs/promises'
+import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { ClassicLevel } from 'classic-level'
 import { demoProblems } from './demo-problems.mjs'
 import { createStore } from './store.mjs'
 
@@ -15,6 +17,8 @@ const ROOT = path.resolve(__dirname, '..')
 const DIST = path.join(ROOT, 'dist')
 const DATA_DIR = path.join(__dirname, 'data')
 const CONFIG_FILE = path.join(DATA_DIR, 'config.json')
+// 新东方 OJ 教师登录态（Authorization 令牌 + 教师资料），只写本机、不提交 git、不返回给前端
+const OJ_AUTH_FILE = path.join(DATA_DIR, 'oj-auth.json')
 // 本地硬盘数据库（题目 / 题解 / 预设 / 图片 / OJ 题目目录），不依赖浏览器 IndexedDB
 const store = createStore(path.join(DATA_DIR, 'studio'))
 const HOST = '127.0.0.1'
@@ -477,13 +481,414 @@ async function triggerCatalogSync(auto) {
   return publicCatalogStatus()
 }
 
+/* ---------------- 新东方 OJ 教师登录 & 团队信息 ---------------- */
+
+function jwtExpMs(token) {
+  try {
+    const part = String(token || '').split('.')[1]
+    if (!part) return 0
+    const payload = JSON.parse(Buffer.from(part.replace(/-/g, '+').replace(/_/g, '/'), 'base64').toString('utf8'))
+    return payload.exp ? Number(payload.exp) * 1000 : 0
+  } catch {
+    return 0
+  }
+}
+
+function slimOjUser(u) {
+  if (!u || typeof u !== 'object') return null
+  return {
+    uid: String(u.uid || ''),
+    username: String(u.username || ''),
+    nickname: String(u.nickname || ''),
+    realname: String(u.realname || ''),
+    avatar: String(u.avatar || ''),
+    email: String(u.email || ''),
+    school: String(u.school || ''),
+    isTeacher: String(u.isTeacher ?? ''),
+    titleName: String(u.titleName || ''),
+    titleColor: String(u.titleColor || '')
+  }
+}
+
+async function readOjSession() {
+  try {
+    const raw = await fsp.readFile(OJ_AUTH_FILE, 'utf8')
+    const s = JSON.parse(raw)
+    if (!s || typeof s.token !== 'string' || !s.token) return null
+    return s
+  } catch {
+    return null
+  }
+}
+
+let ojAuthWriteChain = Promise.resolve()
+async function writeOjSession(session) {
+  ojAuthWriteChain = ojAuthWriteChain.then(async () => {
+    await fsp.mkdir(DATA_DIR, { recursive: true })
+    const tmp = OJ_AUTH_FILE + '.tmp'
+    await fsp.writeFile(tmp, JSON.stringify(session, null, 2), 'utf8')
+    await fsp.rename(tmp, OJ_AUTH_FILE)
+  }).catch(async () => {
+    await fsp.mkdir(DATA_DIR, { recursive: true })
+    await fsp.writeFile(OJ_AUTH_FILE, JSON.stringify(session, null, 2), 'utf8')
+  })
+  return ojAuthWriteChain
+}
+
+async function publicOjAuthState() {
+  const s = await readOjSession()
+  if (!s?.token) return { ok: true, loggedIn: false, expired: false }
+  const exp = jwtExpMs(s.token)
+  const expired = !!exp && exp < Date.now()
+  return {
+    ok: true,
+    loggedIn: !expired,
+    expired,
+    user: slimOjUser(s.user) || { uid: '', username: '', nickname: '新东方 OJ 教师', avatar: '', school: '', isTeacher: '1', email: '', realname: '', titleName: '', titleColor: '' },
+    loginAt: s.loginAt || '',
+    method: s.method || 'browser',
+    source: s.browser ? `${s.browser}${s.profile ? ' · ' + s.profile : ''}` : '',
+    expiresAt: exp ? new Date(exp).toISOString() : ''
+  }
+}
+
+/** 调用新东方 OJ 开放接口（带教师 Authorization 令牌），统一处理 { status, data, msg } 结构 */
+async function ojApi(cfg, token, pathname, { method = 'GET', params = {}, body = null } = {}, timeoutMs = 12000) {
+  const base = String(cfg.apiBaseUrl || DEFAULT_CONFIG.apiBaseUrl).trim().replace(/\/+$/, '')
+  const origin = new URL(base).origin
+  const u = new URL(base + (String(pathname).startsWith('/') ? pathname : '/' + pathname))
+  for (const [k, v] of Object.entries(params)) {
+    if (v !== undefined && v !== null && v !== '') u.searchParams.set(k, v)
+  }
+  const headers = { Accept: 'application/json', Origin: origin, Referer: origin + '/oj/' }
+  if (token) headers.Authorization = token
+  if (body !== null) headers['Content-Type'] = 'application/json'
+  const r = await fetchWithTimeout(u.toString(), {
+    method,
+    headers,
+    body: body !== null ? JSON.stringify(body) : undefined
+  }, timeoutMs)
+  const text = await r.text()
+  let json = null
+  try { json = text ? JSON.parse(text) : null } catch { /* 非 JSON 响应按状态码处理 */ }
+  if (r.status === 401 || (json && Number(json.status) === 401)) {
+    const err = new Error('新东方 OJ 登录已失效，请重新进行教师登录')
+    err.code = 'OJ_AUTH'
+    throw err
+  }
+  if (!r.ok) {
+    const err = new Error(json?.msg || json?.message || `新东方 OJ 接口返回 HTTP ${r.status}`)
+    err.code = 'OJ_HTTP'
+    throw err
+  }
+  if (json && json.status !== undefined && Number(json.status) !== 200) {
+    const err = new Error(json.msg || `新东方 OJ 接口错误（${json.status}）`)
+    err.code = Number(json.status) === 403 ? 'OJ_FORBIDDEN' : 'OJ_ERROR'
+    throw err
+  }
+  if (!json) throw new Error('新东方 OJ 返回了非 JSON 内容')
+  return json.data !== undefined ? json.data : json
+}
+
+/* -------- 读取本机 Edge / Chrome 中已登录的新东方 OJ 教师会话 -------- */
+
+function browserUserDataDirs() {
+  const home = os.homedir()
+  const list = []
+  if (process.platform === 'win32' && process.env.LOCALAPPDATA) {
+    list.push({ browser: 'Edge', dir: path.join(process.env.LOCALAPPDATA, 'Microsoft', 'Edge', 'User Data') })
+    list.push({ browser: 'Chrome', dir: path.join(process.env.LOCALAPPDATA, 'Google', 'Chrome', 'User Data') })
+  } else if (process.platform === 'darwin') {
+    list.push({ browser: 'Chrome', dir: path.join(home, 'Library', 'Application Support', 'Google', 'Chrome') })
+    list.push({ browser: 'Edge', dir: path.join(home, 'Library', 'Application Support', 'Microsoft Edge') })
+  } else {
+    list.push({ browser: 'Chrome', dir: path.join(home, '.config', 'google-chrome') })
+    list.push({ browser: 'Chromium', dir: path.join(home, '.config', 'chromium') })
+  }
+  return list
+}
+
+async function listBrowserProfiles() {
+  const out = []
+  for (const { browser, dir } of browserUserDataDirs()) {
+    let entries = []
+    try { entries = await fsp.readdir(dir, { withFileTypes: true }) } catch { continue }
+    const names = entries
+      .filter((e) => e.isDirectory() && (e.name === 'Default' || /^Profile \d+$/.test(e.name)))
+      .map((e) => e.name)
+      .sort((a, b) => (a === 'Default' ? -1 : b === 'Default' ? 1 : a.localeCompare(b)))
+    for (const profile of names) {
+      const lsDir = path.join(dir, profile, 'Local Storage', 'leveldb')
+      try {
+        const st = await fsp.stat(lsDir)
+        if (st.isDirectory()) out.push({ browser, profile, dir: lsDir, mtime: st.mtimeMs })
+      } catch { /* 该浏览器配置没有本地存储 */ }
+    }
+  }
+  return out
+}
+
+/** 复制一份 localStorage 快照再读（Edge 运行时原文件被占用；只读取 code.xdf.cn 的 token / userInfo） */
+async function readXdfBrowserStorage(lsDir) {
+  const tmp = await fsp.mkdtemp(path.join(os.tmpdir(), 'studio-oj-ls-'))
+  let db = null
+  try {
+    const files = await fsp.readdir(lsDir)
+    for (const f of files) {
+      if (f === 'LOCK') continue
+      try { await fsp.copyFile(path.join(lsDir, f), path.join(tmp, f)) } catch { /* 正在写入的文件跳过 */ }
+    }
+    db = new ClassicLevel(tmp, { keyEncoding: 'buffer', valueEncoding: 'buffer', createIfMissing: false })
+    await db.open()
+    const out = {}
+    for await (const [k, v] of db.iterator()) {
+      const ks = k.toString('utf8')
+      if (!ks.startsWith('_https://code.xdf.cn')) continue
+      const name = ks.replace(/^_https:\/\/code\.xdf\.cn[\x00-\x03]+/, '')
+      if (!['token', 'userInfo', 'userData'].includes(name)) continue
+      let val = ''
+      if (v.length) {
+        const prefix = v[0]
+        val = prefix === 0 ? v.subarray(1).toString('utf16le') : v.subarray(1).toString('utf8')
+      }
+      out[name] = val
+    }
+    return out
+  } finally {
+    try { if (db) await db.close() } catch { /* ignore */ }
+    await fsp.rm(tmp, { recursive: true, force: true }).catch(() => {})
+  }
+}
+
+/** 一键读取本机浏览器中新东方 OJ 的教师登录态，校验令牌有效后保存到本机 */
+async function importTeacherSessionFromBrowser(cfg) {
+  const profiles = await listBrowserProfiles()
+  if (!profiles.length) throw new Error('未找到本机 Edge / Chrome 的浏览器数据；请先在浏览器中新东方 OJ 完成教师登录，或使用下方令牌登录')
+  const tried = []
+  for (const p of profiles) {
+    let data = null
+    try { data = await readXdfBrowserStorage(p.dir) } catch (e) {
+      tried.push(`${p.browser} ${p.profile}: ${e.message || '读取失败'}`)
+      continue
+    }
+    const token = String(data.token || '').trim()
+    if (!token) continue
+    let user = null
+    try { user = data.userInfo ? JSON.parse(data.userInfo) : null } catch { /* ignore */ }
+    if (user && String(user.isTeacher ?? '') !== '1') {
+      tried.push(`${p.browser} 中检测到的是学员账号，请在新东方 OJ 使用「教师登录」`)
+      continue
+    }
+    const exp = jwtExpMs(token)
+    if (exp && exp < Date.now()) {
+      tried.push(`${p.browser} 中的新东方 OJ 登录已过期，请在浏览器重新登录后再试`)
+      continue
+    }
+    try {
+      await ojApi(cfg, token, '/get-group-list', { params: { currentPage: 1, limit: 1, onlyMine: 'true' } })
+    } catch (e) {
+      tried.push(`${p.browser} 中的新东方 OJ 登录已失效（${e.message}），请在浏览器重新登录后再试`)
+      continue
+    }
+    const session = {
+      token,
+      user: slimOjUser(user) || { uid: '', username: '', nickname: '新东方 OJ 教师', isTeacher: '1' },
+      loginAt: new Date().toISOString(),
+      method: 'browser',
+      browser: p.browser,
+      profile: p.profile
+    }
+    await writeOjSession(session)
+    return { session, browser: p.browser, profile: p.profile }
+  }
+  throw new Error(tried[0] || '本机浏览器中没有检测到新东方 OJ 的教师登录态，请先在浏览器打开 code.xdf.cn 完成教师登录')
+}
+
+/** 手动粘贴 OJ 登录令牌（localStorage.token）的兜底登录，校验可用后保存 */
+async function importTeacherSessionByToken(cfg, rawToken) {
+  const token = String(rawToken || '').trim().replace(/^Authorization\s*[:=]\s*/i, '').replace(/^Bearer\s+/i, '')
+  if (!token || token.length < 20) throw new Error('请输入新东方 OJ 的登录令牌（localStorage.token）')
+  const exp = jwtExpMs(token)
+  if (exp && exp < Date.now()) throw new Error('该令牌已过期，请在新东方 OJ 重新登录后复制新令牌')
+  try {
+    await ojApi(cfg, token, '/get-group-list', { params: { currentPage: 1, limit: 1, onlyMine: 'true' } })
+  } catch (e) {
+    throw new Error('令牌校验失败：' + (e.message || '无法访问新东方 OJ'))
+  }
+  const prev = await readOjSession()
+  const user = prev && prev.token === token && prev.user ? prev.user : { uid: '', username: '', nickname: '新东方 OJ 教师', isTeacher: '1', realname: '', avatar: '', school: '', email: '', titleName: '', titleColor: '' }
+  const session = { token, user, loginAt: new Date().toISOString(), method: 'token' }
+  await writeOjSession(session)
+  return session
+}
+
+function pickTeamListRecord(g) {
+  return {
+    id: g.id, name: g.name || '', shortName: g.shortName || '', brief: g.brief || '',
+    auth: Number(g.auth) || 0, visible: g.visible !== false,
+    memberCount: Number(g.memberCount) || 0, gmtCreate: g.gmtCreate || '',
+    avatar: g.avatar || '', owner: g.owner || '', username: g.username || '', nickname: g.nickname || ''
+  }
+}
+
+function clipText(v, max = 260) {
+  const s = String(v ?? '').replace(/\r/g, '')
+  return s.length > max ? s.slice(0, max) + '…' : s
+}
+
+/** 团队代理：所有 /api/oj/teams* 请求都自动带上本机保存的教师令牌转发到新东方 OJ */
+async function handleTeamProxy(req, res, url, pathname) {
+  if (req.method !== 'GET') return sendJson(res, 405, { ok: false, error: '仅支持 GET' })
+  const session = await readOjSession()
+  if (!session?.token) return sendJson(res, 401, { ok: false, code: 'NEED_LOGIN', error: '请先使用新东方 OJ 教师登录' })
+  const exp = jwtExpMs(session.token)
+  if (exp && exp < Date.now()) return sendJson(res, 401, { ok: false, code: 'NEED_LOGIN', error: '新东方 OJ 教师登录已过期，请重新登录' })
+  const cfg = await readConfig()
+  const page = Math.max(1, Number(url.searchParams.get('page') || 1) || 1)
+  const limitOf = (def, max = 50) => Math.min(max, Math.max(1, Number(url.searchParams.get('limit') || def) || def))
+  const m = pathname.match(/^\/api\/oj\/teams(?:\/(\d+))?(?:\/(members|announcements|problems|trainings|contests))?$/)
+  if (!m) return sendJson(res, 404, { ok: false, error: '接口不存在' })
+  const gid = m[1] ? Number(m[1]) : 0
+  const section = m[2] || ''
+  try {
+    if (!gid) {
+      const keyword = String(url.searchParams.get('keyword') || '').trim()
+      const auth = String(url.searchParams.get('auth') || '').trim()
+      const onlyMine = url.searchParams.get('onlyMine') !== '0'
+      const limit = Math.min(100, Math.max(1, Number(url.searchParams.get('limit') || 100) || 100))
+      const data = await ojApi(cfg, session.token, '/get-group-list', {
+        params: { currentPage: page, limit, onlyMine: onlyMine ? 'true' : 'false', auth: auth && auth !== '0' ? auth : '', keyword }
+      })
+      const records = (data?.records || []).map(pickTeamListRecord)
+      return sendJson(res, 200, { ok: true, total: Number(data?.total) || 0, page, limit, records })
+    }
+    if (!section) {
+      const [detail, access, userAuth, members] = await Promise.all([
+        ojApi(cfg, session.token, '/get-group-detail', { params: { gid } }),
+        ojApi(cfg, session.token, '/get-group-access', { params: { gid } }).catch(() => null),
+        ojApi(cfg, session.token, '/get-group-auth', { params: { gid } }).catch(() => null),
+        ojApi(cfg, session.token, '/group/get-member-list', { params: { currentPage: 1, limit: 1, gid } }).catch(() => null)
+      ])
+      if (!detail || typeof detail !== 'object') return sendJson(res, 404, { ok: false, error: '团队不存在或无权查看' })
+      const team = {
+        ...pickTeamListRecord(detail),
+        description: detail.description || '',
+        memberCount: Number(members?.total ?? detail.memberCount) || 0
+      }
+      return sendJson(res, 200, {
+        ok: true,
+        team,
+        access: access && typeof access === 'object' ? access.access !== false : true,
+        userAuth: typeof userAuth === 'number' ? userAuth : Number(userAuth?.auth) || 0
+      })
+    }
+    if (section === 'members') {
+      const limit = limitOf(12, 50)
+      const data = await ojApi(cfg, session.token, '/group/get-member-list', { params: { currentPage: page, limit, gid } })
+      const records = (data?.records || []).map((x) => ({
+        id: x.id, uid: x.uid || '', username: x.username || '', nickname: x.nickname || '',
+        auth: Number(x.auth) || 0, gmtCreate: x.gmtCreate || '', gmtModify: x.gmtModify || ''
+      }))
+      return sendJson(res, 200, { ok: true, total: Number(data?.total) || 0, page, limit, records })
+    }
+    if (section === 'announcements') {
+      const limit = limitOf(5, 20)
+      const data = await ojApi(cfg, session.token, '/group/get-announcement-list', { params: { currentPage: page, limit, gid } })
+      const records = (data?.records || []).map((x) => ({
+        id: x.id, title: x.title || '', content: x.content || '', username: x.username || '',
+        gmtCreate: x.gmtCreate || '', status: x.status
+      }))
+      return sendJson(res, 200, { ok: true, total: Number(data?.total) || 0, page, limit, records })
+    }
+    if (section === 'problems') {
+      let data = await ojApi(cfg, session.token, '/group/get-problem-list', { params: { currentPage: page, limit: limitOf(20, 50), gid } })
+      if (!data?.total) {
+        // 团队题库对普通成员可能为空，队长/管理员走管理端列表兜底
+        try {
+          const admin = await ojApi(cfg, session.token, '/group/get-admin-problem-list', { params: { currentPage: page, limit: limitOf(20, 50), gid } })
+          if (Number(admin?.total) > 0) data = admin
+        } catch { /* 无管理权限时忽略 */ }
+      }
+      const records = (data?.records || []).map((x) => ({
+        id: x.id ?? x.pid, pid: x.pid ?? x.id, problemId: x.problemId ?? x.displayId ?? x.pid ?? '',
+        title: x.title || '', difficulty: x.difficulty ?? '', tags: Array.isArray(x.tags) ? x.tags : [],
+        auth: x.auth, ac: x.ac ?? null, submitCount: x.submitCount ?? null, author: x.author || ''
+      }))
+      return sendJson(res, 200, { ok: true, total: Number(data?.total) || 0, page, limit: limitOf(20, 50), records })
+    }
+    if (section === 'trainings') {
+      const limit = limitOf(10, 30)
+      const data = await ojApi(cfg, session.token, '/group/get-training-list', { params: { currentPage: page, limit, gid } })
+      const records = (data?.records || []).map((x) => ({
+        id: x.id, title: x.title || '', description: clipText(x.description || '', 300),
+        categoryName: x.categoryName || '', categoryColor: x.categoryColor || '',
+        auth: x.auth || '', problemCount: Number(x.problemCount) || 0, acCount: Number(x.acCount) || 0,
+        author: x.author || '', nickname: x.nickname || '', username: x.username || '',
+        gmtModified: x.gmtModified || x.gmtCreate || '', rank: x.rank ?? null
+      }))
+      return sendJson(res, 200, { ok: true, total: Number(data?.total) || 0, page, limit, records })
+    }
+    if (section === 'contests') {
+      const limit = limitOf(10, 30)
+      const data = await ojApi(cfg, session.token, '/group/get-contest-list', { params: { currentPage: page, limit, gid } })
+      const records = (data?.records || []).map((x) => ({
+        id: x.id, title: x.title || '', description: clipText(x.description || '', 220),
+        type: Number(x.type) || 0, status: Number(x.status) || 0, auth: Number(x.auth) || 0,
+        startTime: x.startTime || '', endTime: x.endTime || '', duration: Number(x.duration) || 0,
+        author: x.author || '', nickname: x.nickname || '', username: x.username || ''
+      }))
+      return sendJson(res, 200, { ok: true, total: Number(data?.total) || 0, page, limit, records })
+    }
+    return sendJson(res, 404, { ok: false, error: '接口不存在' })
+  } catch (err) {
+    const code = err.code === 'OJ_AUTH' ? 401 : 502
+    return sendJson(res, code, { ok: false, code: err.code === 'OJ_AUTH' ? 'NEED_LOGIN' : (err.code || 'OJ_ERROR'), error: err.message || String(err) })
+  }
+}
+
 /* ---------------- API routes ---------------- */
 
 async function handleApi(req, res, url) {
   const pathname = url.pathname
 
   if (pathname === '/api/health' && req.method === 'GET') {
-    return sendJson(res, 200, { ok: true, name: 'xdfoj-solution-studio', version: '1.1.0' })
+    return sendJson(res, 200, { ok: true, name: 'xdfoj-solution-studio', version: '1.2.0' })
+  }
+
+  /* ---------------- 新东方 OJ 教师登录 ---------------- */
+
+  if (pathname === '/api/oj/auth' && req.method === 'GET') {
+    return sendJson(res, 200, await publicOjAuthState())
+  }
+
+  if (pathname === '/api/oj/auth/browser' && req.method === 'POST') {
+    try {
+      const cfg = await readConfig()
+      const r = await importTeacherSessionFromBrowser(cfg)
+      return sendJson(res, 200, { ...(await publicOjAuthState()), browser: r.browser, profile: r.profile })
+    } catch (err) {
+      return sendJson(res, 400, { ok: false, error: err.message || String(err) })
+    }
+  }
+
+  if (pathname === '/api/oj/auth/token' && req.method === 'POST') {
+    try {
+      const cfg = await readConfig()
+      const body = await readBody(req)
+      await importTeacherSessionByToken(cfg, body.token)
+      return sendJson(res, 200, await publicOjAuthState())
+    } catch (err) {
+      return sendJson(res, 400, { ok: false, error: err.message || String(err) })
+    }
+  }
+
+  if (pathname === '/api/oj/auth/logout' && req.method === 'POST') {
+    await fsp.rm(OJ_AUTH_FILE, { force: true }).catch(() => {})
+    return sendJson(res, 200, { ok: true, loggedIn: false, expired: false })
+  }
+
+  if (pathname === '/api/oj/teams' || pathname.startsWith('/api/oj/teams/')) {
+    return handleTeamProxy(req, res, url, pathname)
   }
 
   /* ---------------- 本地硬盘数据库 /api/db/* ---------------- */
