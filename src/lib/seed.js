@@ -1,12 +1,11 @@
 // 种子题库：首次进入时自动载入的示例题（8 题 10 解）。
-// 本地只保留题号（ojId）、所属题单（listName）与题解；题面在打开页面 / 导出时从 XDFOJ 实时获取，不落库。
+// 本地只保留题号（ojId）与题解；题面在打开页面 / 导出时从 XDFOJ 实时获取，不落库。
 // 可随时在题库中删除，不影响功能。
 
 export const seedData = [
   {
     "id": "seed-p1010",
     "ojId": "P1010",
-    "listName": "CSP-J 冲刺第 3 讲",
     "createdAt": "2026-12-20T01:00:00.000Z",
     "updatedAt": "2026-12-27T10:20:00.000Z",
     "solutions": [
@@ -66,7 +65,6 @@ export const seedData = [
   {
     "id": "seed-p1005",
     "ojId": "P1005",
-    "listName": "CSP-J 冲刺第 3 讲",
     "createdAt": "2026-12-18T02:00:00.000Z",
     "updatedAt": "2026-12-26T02:05:00.000Z",
     "solutions": [
@@ -114,7 +112,6 @@ export const seedData = [
   {
     "id": "seed-c2n02",
     "ojId": "C2N02",
-    "listName": "CSP-J 冲刺第 3 讲",
     "createdAt": "2026-12-19T06:00:00.000Z",
     "updatedAt": "2026-12-24T12:02:00.000Z",
     "solutions": [
@@ -142,7 +139,6 @@ export const seedData = [
   {
     "id": "seed-p1017",
     "ojId": "P1017",
-    "listName": "CSP-J 冲刺第 3 讲",
     "createdAt": "2026-12-17T00:30:00.000Z",
     "updatedAt": "2026-12-22T08:40:00.000Z",
     "solutions": [
@@ -171,7 +167,6 @@ export const seedData = [
   {
     "id": "seed-p1014",
     "ojId": "P1014",
-    "listName": "CSP-J 冲刺第 3 讲",
     "createdAt": "2026-12-16T01:00:00.000Z",
     "updatedAt": "2026-12-28T00:30:00.000Z",
     "solutions": [
@@ -219,7 +214,6 @@ export const seedData = [
   {
     "id": "seed-c1n05",
     "ojId": "C1N05",
-    "listName": "语法入门 第 3 讲",
     "createdAt": "2026-12-18T00:00:00.000Z",
     "updatedAt": "2026-12-18T02:05:00.000Z",
     "solutions": []
@@ -227,7 +221,6 @@ export const seedData = [
   {
     "id": "seed-p1009",
     "ojId": "P1009",
-    "listName": "语法入门 第 6 讲",
     "createdAt": "2026-12-14T02:00:00.000Z",
     "updatedAt": "2026-12-15T13:10:00.000Z",
     "solutions": [
@@ -256,7 +249,6 @@ export const seedData = [
   {
     "id": "seed-c1n13",
     "ojId": "C1N13",
-    "listName": "语法入门 第 3 讲",
     "createdAt": "2026-12-14T06:00:00.000Z",
     "updatedAt": "2026-12-14T07:30:00.000Z",
     "solutions": [

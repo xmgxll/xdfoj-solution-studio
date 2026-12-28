@@ -3,7 +3,7 @@
 面向新东方 OJ（code.xdf.cn）老师的**题解管理与 PDF 讲义导出**工具：自动同步 XDFOJ 全量题目到本地题库，本地只登记题号与题解，打开页面或导出时按题号从 XDFOJ **实时获取题面**；为每道题维护多套解法（支持 Markdown + KaTeX 公式实时预览，也可切换富文本编辑以便复制到 Word），勾选若干题目、按内容块组装并一键导出可直接发给学生的 PDF 题解讲义。
 
 - **全量题目自动同步**：进入题库页自动把 XDFOJ 全部题目（多页拉取，实测约 4474 题）登记进本地题库并更新题号；同时缓存一份轻量 **OJ 题目目录**（题号 / 标题 / 难度 / 知识点 / 通过数，来自列表接口，不含题面正文）用于题库页展示、搜索与分页。6 小时内重复进入不重复拉取，只把缺失的题号补登记进题库；也可在侧栏手动「同步全部 OJ 题目」。
-- **题面不落库**：本地硬盘数据库的 `problems.json` 只保存 `id / ojId / listName / createdAt / updatedAt` 五个字段；完整题面（描述、输入输出、样例、提示等）只在本次会话内存中缓存，刷新页面即丢弃，编辑 / 导出时重新从 OJ 获取。OJ 暂时不可用时页面显示「题面获取失败 · 重试」，已写好的题解不受影响；导出会降级为黄色提示 + 仅本地题解内容。
+- **题面不落库**：本地硬盘数据库的 `problems.json` 只保存 `id / ojId / createdAt / updatedAt` 四个字段；完整题面（描述、输入输出、样例、提示等）只在本次会话内存中缓存，刷新页面即丢弃，编辑 / 导出时重新从 OJ 获取。OJ 暂时不可用时页面显示「题面获取失败 · 重试」，已写好的题解不受影响；导出会降级为黄色提示 + 仅本地题解内容。
 - **数据存在本机硬盘**：题库、题解、预设、图片与 OJ 题目目录保存在本机硬盘 `server/data/studio/`（JSON 文件 + `assets/`），**清除浏览器缓存 / 站点数据或更换浏览器都不会丢**；旧版存在浏览器 IndexedDB 里的数据会在首次启动时自动迁移到硬盘库并清理旧库。后端只是一个很薄的本地 Node 服务（端口 `3789`，只监听 `127.0.0.1`），负责托管前端页面、读写硬盘数据库 + 代理转发 XDFOJ API（避免跨域 / 不暴露 Token 到页面）。
 - **开箱即用**：默认直连**真实 XDFOJ 接口**（题面与列表接口公开可读，无需 Token），首次启动内置 8 道示例题号与 10 份题解，并自动同步全量 OJ 题目；在「设置」里打开「演示模式」可切到内置示例题面（内置 6 题）。
 
@@ -13,10 +13,10 @@
 
 | 页面 | 路径 | 能力 |
 | --- | --- | --- |
-| 题库 | `/problems` | 顶部导航收敛为 **题库 / 导出中心 / 设置** 三项（题解编辑页只从题库行进入，数据包在设置页内，不在导航单独占一项）；**进入题库页自动同步 XDFOJ 全部题目**（服务端多页并发拉取约 4474 题并登记题号、写入硬盘库；侧栏同步卡片实时显示「正在同步全部题目：第 x/9 页 · 已获取 N/4474 题」，完成后提示并刷新题库；6 小时内再次进入只补登记缺失题号；也可手动点「同步全部 OJ 题目」）；题目目录元数据（标题 / 难度 / 知识点）缓存自 OJ 列表接口，完整题面仍实时获取、不落库；表格 / 网格视图 **分页浏览**（20 / 50 / 100 条/页，自动记忆页码与每页条数，并记住视图模式）；按状态（全部题目 / 已有题解 / 待补充题解 / 最近编辑）、难度、知识点筛选 + 题号/标题/题单/知识点搜索 + 排序（最近更新 / 最近添加 / 按题号 / 按难度 / 按解法数）；「全选」= 全选当前页；表格勾选后底部悬浮条直接「导出 PDF 题解」「加入题单」「导出数据包」；「从 OJ 导入」弹窗两个页签：**浏览 OJ 题库**（实时搜索 `/get-problem-list`、翻页、勾选登记题号）、**按题号批量拉取**；「手动添加」只填题号+题单，保存前实时向 OJ 校验题号并查重 |
+| 题库 | `/problems` | 顶部导航收敛为 **题库 / 导出中心 / 设置** 三项（题解编辑页只从题库行进入，数据包在设置页内，不在导航单独占一项）；**进入题库页自动同步 XDFOJ 全部题目**（服务端多页并发拉取约 4474 题并登记题号、写入硬盘库；侧栏同步卡片实时显示「正在同步全部题目：第 x/9 页 · 已获取 N/4474 题」，完成后提示并刷新题库；6 小时内再次进入只补登记缺失题号；也可手动点「同步全部 OJ 题目」）；题目目录元数据（标题 / 难度 / 知识点）缓存自 OJ 列表接口，完整题面仍实时获取、不落库；表格 / 网格视图 **分页浏览**（20 / 50 / 100 条/页，自动记忆页码与每页条数，并记住视图模式）；按状态（全部题目 / 已有题解 / 待补充题解 / 最近编辑）、难度、知识点筛选 + 题号/标题/知识点搜索 + 排序（最近更新 / 最近添加 / 按题号 / 按难度 / 按解法数）；「全选」= 全选当前页；表格勾选后底部悬浮条直接「导出 PDF 题解」「导出数据包」；「从 OJ 导入」弹窗两个页签：**浏览 OJ 题库**（实时搜索 `/get-problem-list`、翻页、勾选登记题号）、**按题号批量拉取**；「手动添加」只填题号，保存前实时向 OJ 校验题号并查重 |
 | 题解编辑 | `/problems/:id/edit` | 左侧**实时题面**（从 OJ 获取，含加载中 / 失败重试 / 刷新题面；显示题面实时来自 XDFOJ 的获取时间）；右侧多解法标签页（新增 / 删除 / 重命名解法）；每个解法包含思路（Markdown）、复杂度、C++ / Python 参考代码（CodeMirror 语法高亮 + 语言切换）、易错点 / 备注；**Markdown 与富文本（Word 友好）两种编辑模式可切换**（wangEditor，内容互相转换）；输入即自动保存，顶部显示「已自动保存 HH:MM」 |
 | 导出中心 | `/export` | 默认对题库勾选的题生成讲义；逐题勾选要包含的内容块：**题目信息、题目描述、输入输出、样例、提示，以及每个解法的思路 / 复杂度 / 参考代码 / 易错点**；导出模板：学生版 / 完整版 / 仅题解；「封面与版式」弹窗可改讲义标题、副标题、署名、日期、水印文字、页眉文字及开关；右侧实时分页预览（Paged.js 排版时实时拉取题面；封面全出血、自动目录带页码、页眉页脚、水印）；导出 PDF（走打印对话框）或保存为预设 |
-| 数据包与设置 | `/settings` | 顶部导航「设置」直达本页（数据包 + API 在同一页左右两栏 + 底部「本地数据存储」栏，不再单独设「数据包」导航）；底部存储栏显示硬盘数据目录（`server/data/studio`）、占用大小与文件数，提示「清除浏览器缓存不丢失」；数据包 v2（zip = manifest + problems + assets，**只含题号 / 题单 / 题解，只打包有题解的题目，不含题面**）**导出 / 导入（合并或覆盖）**，兼容读取 v1 旧包（忽略旧包题面字段）；XDFOJ API 配置（Base URL、鉴权方式、请求头/Query、Token、题面接口路径、题号参数名等）与「测试连接」；演示模式开关；恢复示例数据 |
+| 数据包与设置 | `/settings` | 顶部导航「设置」直达本页（数据包 + API 在同一页左右两栏 + 底部「本地数据存储」栏，不再单独设「数据包」导航）；底部存储栏显示硬盘数据目录（`server/data/studio`）、占用大小与文件数，提示「清除浏览器缓存不丢失」；数据包 v2（zip = manifest + problems + assets，**只含题号 / 时间戳 / 题解，只打包有题解的题目，不含题面**）**导出 / 导入（合并或覆盖）**，导出范围仅「全部有题解的题目 / 已选题目」，兼容读取 v1 旧包（忽略旧包题面与题单字段）；XDFOJ API 配置（Base URL、鉴权方式、请求头/Query、Token、题面接口路径、题号参数名等）与「测试连接」；演示模式开关；恢复示例数据 |
 | PDF 排版 | `/print` | 独立打印页面，供导出预览 iframe 与直接打印使用（`/print?run=1` 自动弹出打印框）；排版前从硬盘库读取题目与题解（`loadState`），按 job 中的本地题目 id 找到题号，并发实时请求题面；图片用 `/api/db/assets/:id`；失败时在题解上方显示黄色 `.stmt-warn` 提示并继续排版本地题解 |
 
 ---
@@ -24,14 +24,14 @@
 ## 技术栈
 
 - **前端**：Vue 3（`<script setup>`）+ Vite 8 + Vue Router；无 UI 框架，纯手写 CSS 设计系统（`src/styles/base.css`）
-- **存储**：本地硬盘 JSON 文件（`server/store.mjs`，零第三方数据库依赖，Node ≥ 20）：`server/data/studio/` 下 `problems.json / solutions.json / presets.json / assets.json / catalog.json` + `assets/<id>`，写入采用临时文件 + rename 原子替换；`problems` 只存 `id / ojId / listName / createdAt / updatedAt` 五个字段；旧版浏览器 IndexedDB（Dexie，库名 `xdfoj-solution-studio`）在首次启动时由 `src/lib/legacy.js` 自动迁移到硬盘库并删除旧库
+- **存储**：本地硬盘 JSON 文件（`server/store.mjs`，零第三方数据库依赖，Node ≥ 20）：`server/data/studio/` 下 `problems.json / solutions.json / presets.json / assets.json / catalog.json` + `assets/<id>`，写入采用临时文件 + rename 原子替换；`problems` 只存 `id / ojId / createdAt / updatedAt` 四个字段；旧版浏览器 IndexedDB（Dexie，库名 `xdfoj-solution-studio`）在首次启动时由 `src/lib/legacy.js` 自动迁移到硬盘库并删除旧库
 - **编辑**：
   - Markdown：`md-editor-v3`（分栏实时预览，`markdown-it` + `katex` 渲染公式，`highlight.js` 代码高亮）
   - 富文本（Word 友好）：`@wangeditor/editor`，与 Markdown 之间用 `turndown` / 自写转换互转
   - 代码：`codemirror` 6 + `@codemirror/lang-cpp` / `@codemirror/lang-python` + `one-dark` 主题
 - **PDF 排版**：`pagedjs` 0.5（浏览器端 A4 分页预览）；实际导出走浏览器打印（`window.print()`，在 Edge/Chrome 打印框选「另存为 PDF」并勾选「背景图形」），Chromium 的 `page.pdf({ printBackground: true, preferCSSPageSize: true })` 实测一致
 - **数据包**：`jszip`
-- **本地服务**：原生 Node（`http`，无框架），`server/index.mjs` + `server/store.mjs`；提供 `/api/health`、`/api/settings`、`/api/oj/test`、`/api/oj/problem`、`/api/oj/list`、`/api/oj/training`、`/api/proxy-image`、硬盘数据库 `/api/db/state`、`/api/db/info`、`/api/db/batch`、`/api/db/asset`（上传/读取）、`/api/catalog`、`/api/catalog/status`、`/api/catalog/sync`（全量多页同步）与静态资源托管
+- **本地服务**：原生 Node（`http`，无框架），`server/index.mjs` + `server/store.mjs`；提供 `/api/health`、`/api/settings`、`/api/oj/test`、`/api/oj/problem`、`/api/oj/list`、`/api/proxy-image`、硬盘数据库 `/api/db/state`、`/api/db/info`、`/api/db/batch`、`/api/db/asset`（上传/读取）、`/api/catalog`、`/api/catalog/status`、`/api/catalog/sync`（全量多页同步）与静态资源托管
 - **自检**：`playwright-core` 驱动本机 Edge 无头模式（脚本在 `.qc/`，已 gitignore，不进仓库）
 
 ---
@@ -127,14 +127,14 @@ npm run dev:all        # 同时起 server(3789) 与 vite(5173)，vite 把 /api �
 ## 数据存储与数据包
 
 - **本地硬盘数据库（`server/data/studio/`，不进 Git）**：由本地 Node 服务读写，**不依赖浏览器存储**，清除浏览器缓存 / 站点数据、换浏览器都不会丢：
-  - `problems.json`：`[{ id, ojId, listName, createdAt, updatedAt }]`，只存题号 / 题单 / 时间戳；全量同步新增的题号为 `id = "oj-" + 题号小写`、`listName = ""`、`updatedAt = ""`（未编辑过，排序沉底），已有题目按题号（大写）匹配保留原 `id`、题单与题解。
+  - `problems.json`：`[{ id, ojId, createdAt, updatedAt }]`，只存题号 / 时间戳；全量同步新增的题号为 `id = "oj-" + 题号小写`、`updatedAt = ""`（未编辑过，排序沉底），已有题目按题号（大写）匹配保留原 `id` 与题解。
   - `solutions.json`：题解（思路、复杂度、C++/Python 代码、易错点等），挂在题目的本地 `id` 上。
   - `presets.json`：导出预设；`assets.json` + `assets/<id>`：图片资源（经 `/api/db/asset` 上传、`/api/db/assets/:id` 读取）。
   - `catalog.json`：OJ 题目目录缓存（`mode / syncedAt / total / items[]`，每项 `ojId / title / difficulty / tags / ac / submitCount`），**只是列表元数据，不含题面正文**；同步时间与模式用于 6 小时 TTL 判断。
   - 所有写入走「临时文件 + rename」原子替换；`POST /api/db/batch` 用于多表批量写入。
 - **旧版数据自动迁移**：首次启动若检测到浏览器里还有旧版 IndexedDB 库 `xdfoj-solution-studio` 且硬盘库为空，会把旧题库 / 题解 / 预设 / 图片一次性搬到硬盘库（题面快照字段一律丢弃），成功后删除旧浏览器库；`localStorage` 只存界面偏好（视图模式、每页条数、当前页、勾选、导出历史等），丢了不影响题库与题解。
-- **数据包 v2**（zip，`manifest.version = 2`）：`manifest.json` + `problems/<ojId>.json`（`{ ojId, listName, createdAt, updatedAt, solutions }`）+ 可选 `assets/*`；**只打包有题解的题目**（否则 4400+ 空题号会全部进包），`manifest.note` 注明「题面不随包导出，按题号从 XDFOJ 实时获取」。导入时可选：
-  - **合并**：同一题号已存在则保留本地题解与题单，按解法标题去重后追加新解法；
+- **数据包 v2**（zip，`manifest.version = 2`）：`manifest.json` + `problems/<ojId>.json`（`{ ojId, createdAt, updatedAt, solutions }`）+ 可选 `assets/*`；**只打包有题解的题目**（否则 4400+ 空题号会全部进包），`manifest.note` 注明「题面不随包导出，按题号从 XDFOJ 实时获取」。导入时可选：
+  - **合并**：同一题号已存在则保留本地题解，按解法标题去重后追加新解法；
   - **覆盖**：用数据包内题解整体替换本地同题号题解（保留本地 `id` 与题号）；
   - **兼容 v1 旧包**：旧包中携带的标题 / 描述 / 样例等题面字段一律忽略，只读取题号与题解；无 `ojId` 的旧条目跳过并在 `summary.skipped` 计数。
 - 首次启动（硬盘库为空且无旧版数据可迁移）会自动种入 8 道示例题号与 10 份题解，紧接着题库页自动同步全量 OJ 题目（示例题号按题号匹配保留，不会重复）；设置里可「恢复示例数据」或清空。备份 / 换电脑：直接复制 `server/data/studio/` 目录，或在设置页导出数据包。
@@ -159,7 +159,7 @@ npm run dev:all        # 同时起 server(3789) 与 vite(5173)，vite 把 /api �
 `.qc/` 下是 Playwright 无头 Edge 自检脚本（不进仓库）。`qa1`–`qa7` 是历史版本的自检（基于旧的 8 题 + 浏览器 IndexedDB 架构，保留备查）；当前「全量同步 + 硬盘存储」架构的专项自检为 `qa8.mjs`，全部通过、0 业务报错：
 
 - `qa8.mjs` **全量同步 + 硬盘数据库专项**：
-  - 旧版 IndexedDB（带题面快照）自动迁移到硬盘库（只保留 5 字段 / 题解完整 / 旧库删除）；硬盘 `problems.json` 4474 条无题面字段、`catalog.json` 4474 条仅目录元数据、`solutions.json` 保留旧题解；
+  - 旧版 IndexedDB（带题面快照）自动迁移到硬盘库（只保留 4 字段，旧题面与旧题单字段丢弃 / 题解完整 / 旧库删除）；硬盘 `problems.json` 4474 条无题面字段、`catalog.json` 4474 条仅目录元数据、`solutions.json` 保留旧题解；设置页与题库页不含任何题单入口；
   - 进入题库页不点按钮自动同步 9 页：同步卡片显示「正在同步全部题目：第 x/9 页 · 已获取 N/4475 题」，完成后共 4474 题；统计卡片 4474 题 / 已有题解 1；默认 20 条/页 224 页、末页 14 行；切换 50 条/页 90 页、末页 24 行；搜索题号 / 中文标题 / 难度筛选 / 全选当前页（20 题）；
   - 全新浏览器上下文（空 IndexedDB、空 localStorage，模拟清缓存）自动同步命中 6 小时目录缓存（`syncedAt` 不变，不重复拉取 OJ），题库与题解仍在；再手动 `localStorage.clear()` + 刷新后依然 4474 题 / 1 题解；
   - 点开新同步的 `C1N01 [新]排序问题`：编辑页实时取到完整题面（5 段）；写入题解保存后硬盘 `solutions.json` 为 2 条；
@@ -171,7 +171,7 @@ npm run dev:all        # 同时起 server(3789) 与 vite(5173)，vite 把 /api �
 
 ## 待办 / 后续可做
 
-- 题目列表筛选面板（按 OJ 难度 / 标签 / 题单拉取训练 `get-training-problem-list` 整张题单）
+- 题目列表筛选面板（按 OJ 难度 / 标签筛选）
 - 题解页尾留白优化（跨页拆分代码块 / 智能换页）
 - 数据包增量合并的冲突可视化对比
 - 导出预设（目前已可保存预设，尚未做预设管理界面）

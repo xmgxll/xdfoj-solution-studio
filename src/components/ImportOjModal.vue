@@ -205,7 +205,7 @@ async function runImportIds(ids) {
       </div>
       <div class="field">
         <div class="row-between">
-          <label>题目编号或链接（每行一个，支持粘贴整个题单）</label>
+          <label>题目编号或链接（每行一个，可一次粘贴多行）</label>
           <button v-if="isDemo" type="button" class="btn btn-xs btn-soft" @click="fillDemo">填入演示题号</button>
         </div>
         <textarea v-model="rawIds" class="textarea mono" rows="4" placeholder="P1010&#10;P1005&#10;https://code.xdf.cn/oj/problem/C2N02"></textarea>

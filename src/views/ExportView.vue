@@ -59,16 +59,14 @@ const layout = reactive({
 })
 
 function defaultLayout() {
-  const first = selectedProblems.value[0]
   const now = new Date()
-  const title = first?.listName ? `${first.listName} 题解` : '题解讲义'
   return {
-    lectureTitle: title,
+    lectureTitle: '题解讲义',
     subtitle: 'XDFOJ 题解系统 · 课堂讲义',
     teacher: state.settings.teacherName || '方老师',
     date: `${now.getFullYear()} 年 ${now.getMonth() + 1} 月`,
     watermark: '内部资料',
-    headerText: title,
+    headerText: '题解讲义',
     showCover: true,
     showToc: true,
     showLinks: true

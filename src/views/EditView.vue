@@ -319,7 +319,7 @@ onBeforeUnmount(() => {
               <span v-if="stmt?.memoryLimit" class="badge b-gray">{{ stmt.memoryLimit }}</span>
               <span v-if="stmtEntry?.loading" class="badge b-blue"><span class="spin" style="width: 10px; height: 10px"></span> 获取中</span>
             </div>
-            <button class="btn btn-icon btn-ghost" type="button" title="编辑题目信息（题号 / 题单）" @click="showEditInfo = true">
+            <button class="btn btn-icon btn-ghost" type="button" title="编辑题目信息（题号）" @click="showEditInfo = true">
               <Icon name="edit" :size="16" />
             </button>
           </div>
@@ -328,7 +328,6 @@ onBeforeUnmount(() => {
             <a v-if="ojUrlOf(problem)" class="stmt-link" :href="ojUrlOf(problem)" target="_blank" rel="noopener">
               在 XDFOJ 查看原题 <Icon name="external" :size="13" />
             </a>
-            <span v-if="problem.listName" class="stmt-list"><Icon name="folder" :size="13" /> {{ problem.listName }}</span>
             <span v-for="t in (stmt?.tags || [])" :key="t" class="chip static">{{ t }}</span>
           </div>
         </div>

@@ -162,7 +162,6 @@ function problemHtml(job, p, idx, sols, assetUrls, stmtError = '') {
       <div class="info-cell"><div class="info-label">内存限制</div><div class="info-val">${esc(p.memoryLimit || '—')}</div></div>
     </div>`)
     const extras = []
-    if (p.listName) extras.push(`<span class="p-tag list">${esc(p.listName)}</span>`)
     for (const t of p.tags || []) extras.push(`<span class="p-tag">${esc(t)}</span>`)
     if (extras.length) out.push(`<div class="prob-extra">${extras.join('')}</div>`)
     if (job.layout.showLinks && p.ojUrl) out.push(`<div class="p-link"><span>题目链接：</span>${esc(p.ojUrl)}</div>`)

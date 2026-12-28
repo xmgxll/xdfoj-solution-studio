@@ -1,5 +1,5 @@
 <script setup>
-// 添加 / 编辑题目：只登记「题号 + 所属题单」
+// 添加 / 编辑题目：只登记「题号」
 // 题面不保存到本地数据库；保存前会实时向 XDFOJ 校验题号，能取到题面才允许保存。
 import { reactive, ref, watch, computed } from 'vue'
 import Modal from './Modal.vue'
@@ -13,7 +13,7 @@ const props = defineProps({
 })
 const emit = defineEmits(['update:modelValue', 'saved'])
 
-const form = reactive({ ojId: '', listName: '' })
+const form = reactive({ ojId: '' })
 const saving = ref(false)
 const validating = ref(false)
 const errorMsg = ref('')
@@ -31,7 +31,6 @@ watch(() => props.modelValue, (open) => {
   validating.value = false
   saving.value = false
   form.ojId = props.problem?.ojId || ''
-  form.listName = props.problem?.listName || ''
 })
 
 async function save() {
@@ -42,7 +41,7 @@ async function save() {
     return
   }
   if (duplicate.value) {
-    errorMsg.value = `题号 ${ojId} 已在题库中（${duplicate.value.listName || '未归入题单'}），请直接打开原题或更换题号`
+    errorMsg.value = `题号 ${ojId} 已在题库中，请直接打开原题或更换题号`
     toast(errorMsg.value, 'error')
     return
   }
@@ -63,7 +62,7 @@ async function save() {
         validating.value = false
       }
     }
-    const patch = { ojId, listName: form.listName.trim() }
+    const patch = { ojId }
     let saved
     if (isEdit.value) saved = await updateProblem(props.problem.id, patch, { silent: true })
     else saved = await addProblem(patch, { silent: true })
@@ -83,7 +82,7 @@ async function save() {
 <template>
   <Modal :model-value="modelValue" :title="isEdit ? '编辑题目信息' : '添加题目（按题号绑定）'" @update:model-value="emit('update:modelValue', $event)">
     <div class="form-grid">
-      <div class="field">
+      <div class="field span-2">
         <label>题号（XDFOJ ID）<span class="req">*</span></label>
         <input
           v-model="form.ojId"
@@ -94,10 +93,6 @@ async function save() {
           @keyup.enter="save"
         />
       </div>
-      <div class="field">
-        <label>所属题单 / 讲次</label>
-        <input v-model="form.listName" class="input" placeholder="如：CSP-J 冲刺第 3 讲" />
-      </div>
       <div class="span-2 form-tip">
         <Icon name="info" :size="16" />
         <div>
@@ -106,7 +101,7 @@ async function save() {
       </div>
       <div v-if="duplicate" class="span-2 form-err">
         <Icon name="alert" :size="16" />
-        <span>题号 <b class="mono">{{ normalizedId }}</b> 已在题库中（{{ duplicate.listName || '未归入题单' }}），请直接打开原题或更换题号。</span>
+        <span>题号 <b class="mono">{{ normalizedId }}</b> 已在题库中，请直接打开原题或更换题号。</span>
       </div>
       <div v-else-if="errorMsg" class="span-2 form-err">
         <Icon name="alert" :size="16" />

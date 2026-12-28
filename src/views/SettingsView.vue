@@ -2,7 +2,7 @@
 import { ref, reactive, computed, watch, onMounted } from 'vue'
 import { useRoute } from 'vue-router'
 import { state, solutionsOf, toast } from '../lib/store'
-import { persistSettings, testOjConnection, getRecentImports } from '../lib/api'
+import { persistSettings, testOjConnection } from '../lib/api'
 import { exportPackage, importPackage, PACKAGE_VERSION } from '../lib/package'
 import { fetchDbInfo } from '../lib/remotedb'
 import { todayStamp, fmtTime, formatBytes, downloadBlob, readLS, nowISO } from '../lib/utils'
@@ -14,21 +14,14 @@ const route = useRoute()
 
 const pkgTab = ref(route.query.tab === 'import' ? 'import' : 'export')
 const scope = ref(state.selectedIds.length ? 'selected' : 'all')
-const selectedList = ref('')
 const include = reactive({ assets: true, notes: true })
 const exporting = ref(false)
 const lastExport = ref(readLS('studio:lastPackageExport', null))
-
-const lists = computed(() => [...new Set(state.problems.map((p) => p.listName).filter(Boolean))])
-watch(lists, (arr) => {
-  if (!selectedList.value && arr.length) selectedList.value = arr[0]
-}, { immediate: true })
 
 const withSolutions = (p) => solutionsOf(p.id).length > 0
 const exportTargets = computed(() => {
   let arr = []
   if (scope.value === 'selected') arr = state.problems.filter((p) => state.selectedIds.includes(p.id))
-  else if (scope.value === 'list') arr = state.problems.filter((p) => p.listName === selectedList.value)
   else arr = state.problems
   // 数据包只打包有题解的题目（自动登记的其余 OJ 题目没有题解内容，不占包体）
   return arr.filter(withSolutions)
@@ -47,14 +40,12 @@ const previewFiles = computed(() => {
 async function doExport() {
   if (exporting.value) return
   if (scope.value === 'selected' && !state.selectedIds.length) { toast('还没有在题库中勾选题目', 'error'); return }
-  if (scope.value === 'list' && !selectedList.value) { toast('请选择要导出的题单', 'error'); return }
   if (!exportTargets.value.length) { toast('所选范围内没有带题解的题目', 'error'); return }
   exporting.value = true
   try {
     const { blob, filename: fname, manifest } = await exportPackage({
       scope: scope.value,
       problemIds: [...state.selectedIds],
-      listName: selectedList.value,
       include: { ...include }
     })
     downloadBlob(blob, fname)
@@ -157,7 +148,6 @@ const form = reactive({
   problemPath: '/get-problem-detail',
   problemIdParam: 'problemId',
   listPath: '/get-problem-list',
-  trainingPath: '',
   autoSync: true,
   syncImages: true
 })
@@ -165,7 +155,6 @@ const showToken = ref(false)
 const advancedOpen = ref(false)
 const testing = ref(false)
 const savingApi = ref(false)
-const recentImports = ref(getRecentImports())
 
 watch(() => state.settings, (s) => {
   if (!s) return
@@ -213,7 +202,6 @@ async function onSaveApi() {
       await persistSettings({ lastTest: { ok: false, latency: r.latency || 0, at: nowISO(), message: r.message } })
       toast('配置已保存，但连接失败：' + (r.message || ''), 'error')
     }
-    recentImports.value = getRecentImports()
   } catch (e) {
     toast('保存失败：' + (e.message || e), 'error')
   } finally {
@@ -223,7 +211,6 @@ async function onSaveApi() {
 
 onMounted(() => {
   refreshStorage()
-  recentImports.value = getRecentImports()
 })
 </script>
 
@@ -280,17 +267,6 @@ onMounted(() => {
                   <span>{{ state.selectedIds.length ? `只导出勾选的题目（其中有题解的 ${exportTargets.length} 道）` : '尚未在题库中勾选题目' }}</span>
                 </div>
               </div>
-              <div class="radio-card" :class="{ on: scope === 'list' }" @click="scope = 'list'">
-                <span class="radio-dot"></span>
-                <div class="grow">
-                  <b>按题单选择</b>
-                  <span v-if="lists.length">按所属题单 / 讲次整组导出</span>
-                  <span v-else>题库中还没有题单信息</span>
-                  <select v-if="scope === 'list' && lists.length" v-model="selectedList" class="select list-select" @click.stop>
-                    <option v-for="l in lists" :key="l" :value="l">{{ l }}（有题解 {{ state.problems.filter((p) => p.listName === l && withSolutions(p)).length }} 题）</option>
-                  </select>
-                </div>
-              </div>
             </div>
           </div>
 
@@ -306,7 +282,7 @@ onMounted(() => {
                 <span><b>老师备注</b><i>易错点 / 老师备注文本</i></span>
               </button>
             </div>
-            <div class="pkg-note">数据包只包含题号、题单与题解，不包含题面；导入后题目按题号实时显示 OJ 题面。</div>
+            <div class="pkg-note">数据包只包含题号与题解，不包含题面；导入后题目按题号实时显示 OJ 题面。</div>
           </div>
 
           <div class="export-row">
@@ -374,7 +350,7 @@ onMounted(() => {
                 <span class="radio-dot"></span>
                 <div class="grow">
                   <b>合并题解（保留两边）</b>
-                  <span>同题号保留本地题解与题单，按解法标题去重后追加数据包里的新解法</span>
+                  <span>同题号保留本地题解，按解法标题去重后追加数据包里的新解法</span>
                 </div>
               </div>
               <div class="radio-card" :class="{ on: importMode === 'overwrite' }" @click="importMode = 'overwrite'">
@@ -489,10 +465,6 @@ onMounted(() => {
               <input v-model="form.problemIdParam" class="input mono" placeholder="problemId" />
             </div>
             <div class="field">
-              <label>题单接口路径（可留空）</label>
-              <input v-model="form.trainingPath" class="input mono" placeholder="如 /get-training-detail" />
-            </div>
-            <div class="field">
               <label>题目列表接口路径</label>
               <input v-model="form.listPath" class="input mono" placeholder="/get-problem-list" />
             </div>
@@ -516,40 +488,6 @@ onMounted(() => {
               <span v-else>{{ conn.message || '填写配置后点击「测试连接」验证' }}</span>
             </div>
             <span v-if="connOk && conn.latency" class="mono conn-ms">{{ conn.latency }} ms</span>
-          </div>
-
-          <div class="recent-block">
-            <div class="row-between">
-              <div class="blk-label" style="margin: 0">最近从 OJ 导入</div>
-              <span class="muted" style="font-size: 12px">来自题库的导入记录</span>
-            </div>
-            <div v-if="recentImports.length" class="recent-list">
-              <div v-for="(r, i) in recentImports.slice(0, 4)" :key="i" class="recent-row">
-                <span class="oj-chip">{{ r.ojId || '—' }}</span>
-                <span class="grow ellipsis">{{ r.title || (r.status === 'ok' ? '已导入' : '导入失败') }}</span>
-                <span class="badge" :class="r.status === 'ok' ? 'b-green' : 'b-red'">{{ r.status === 'ok' ? '成功' : '失败' }}</span>
-                <span class="muted r-time">{{ fmtTime(r.at) }}</span>
-              </div>
-            </div>
-            <div v-else class="muted empty-line">还没有导入记录，去「题库 → 从 OJ 导入」试试。</div>
-          </div>
-
-          <div class="caps">
-            <div class="cap">
-              <span class="cap-ic blue"><Icon name="download" :size="16" /></span>
-              <b>题面拉取</b>
-              <span class="mono ellipsis">{{ form.problemPath || '—' }}</span>
-            </div>
-            <div class="cap">
-              <span class="cap-ic purple"><Icon name="list" :size="16" /></span>
-              <b>题单导入</b>
-              <span class="mono ellipsis">{{ form.trainingPath || '待配置' }}</span>
-            </div>
-            <div class="cap">
-              <span class="cap-ic green"><Icon name="refresh" :size="16" /></span>
-              <b>题面缓存</b>
-              <span>仅本次会话 · 不落库</span>
-            </div>
           </div>
         </div>
       </section>
@@ -599,7 +537,6 @@ onMounted(() => {
 .radio-card b { display: block; font-size: 13.5px; font-weight: 700; line-height: 1.4; }
 .radio-card span:not(.radio-dot):not(.mini-pill) { display: block; font-size: 12px; color: var(--ink-3); line-height: 1.5; margin-top: 1px; }
 .mini-pill { display: inline-flex; align-items: center; justify-content: center; min-width: 20px; height: 18px; padding: 0 6px; border-radius: 9px; background: var(--primary-50); color: var(--primary); font-size: 11px; font-weight: 800; margin-left: 4px; vertical-align: 1px; }
-.list-select { margin-top: 8px; height: 34px; font-size: 13px; }
 
 .ck-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .ck-item {
@@ -695,21 +632,7 @@ onMounted(() => {
 .conn-bar span { display: block; opacity: .85; word-break: break-word; }
 .conn-ms { flex: none; align-self: center; font-weight: 800; font-size: 13px; background: rgba(255, 255, 255, .6); padding: 3px 8px; border-radius: 7px; }
 
-.recent-block { display: flex; flex-direction: column; gap: 8px; }
-.recent-list { display: flex; flex-direction: column; }
-.recent-row { display: flex; align-items: center; gap: 9px; padding: 8px 0; border-top: 1px solid var(--line-2); font-size: 13px; }
-.recent-row .grow { color: var(--ink); font-weight: 600; }
-.r-time { font-size: 11.5px; white-space: nowrap; }
-.empty-line { font-size: 12.5px; padding: 4px 0; }
 
-.caps { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
-.cap { display: flex; flex-direction: column; gap: 3px; padding: 11px 12px; border-radius: 12px; background: #FAFBFE; border: 1px solid var(--line-2); min-width: 0; }
-.cap-ic { width: 30px; height: 30px; border-radius: 9px; display: flex; align-items: center; justify-content: center; margin-bottom: 4px; }
-.cap-ic.blue { background: var(--primary-50); color: var(--primary); }
-.cap-ic.purple { background: var(--purple-bg); color: var(--purple); }
-.cap-ic.green { background: var(--green-bg); color: var(--green); }
-.cap b { font-size: 12.5px; font-weight: 800; }
-.cap > span:last-child { font-size: 11.5px; color: var(--ink-3); }
 
 /* ============ 底部存储条 ============ */
 .storage-bar { display: flex; align-items: center; gap: 16px; margin-top: 20px; padding: 18px 22px; flex-wrap: wrap; }
@@ -733,6 +656,5 @@ onMounted(() => {
   .form-grid, .ck-grid { grid-template-columns: 1fr; }
   .span2 { grid-column: span 1; }
   .export-row { flex-direction: column; align-items: stretch; }
-  .caps { grid-template-columns: 1fr; }
 }
 </style>

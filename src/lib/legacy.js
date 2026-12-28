@@ -47,11 +47,10 @@ export async function migrateLegacyIndexedDbIfNeeded() {
     const now = new Date().toISOString()
     const problems = rawProblems
       .filter((p) => p && p.id && p.ojId)
-      // 旧库里可能残留题面快照字段，这里只保留本地字段（题面不落库）
+      // 旧库里可能残留题面快照字段与题单字段，这里只保留本地字段（题面不落库）
       .map((p) => ({
         id: p.id,
         ojId: String(p.ojId || '').trim().toUpperCase(),
-        listName: p.listName || '',
         createdAt: p.createdAt || now,
         updatedAt: p.updatedAt || ''
       }))

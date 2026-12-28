@@ -1,6 +1,6 @@
 // 本地硬盘数据存储（不依赖浏览器 IndexedDB）
 // 数据目录默认：server/data/studio/（已 gitignore）
-//   problems.json   题目（仅本地字段：id / ojId / listName / createdAt / updatedAt）
+//   problems.json   题目（仅本地字段：id / ojId / createdAt / updatedAt）
 //   solutions.json  题解
 //   presets.json    导出预设
 //   assets.json + assets/<id>  题解中引用的图片
@@ -202,7 +202,7 @@ export function createStore(dataDir) {
     return data.catalog
   }
 
-  /** 把 OJ 目录里的题号登记进本地题库：已存在的不动（保留题解 / 题单 / 时间），缺失的新增一条极简记录 */
+  /** 把 OJ 目录里的题号登记进本地题库：已存在的不动（保留题解 / 时间），缺失的新增一条极简记录 */
   async function mergeCatalog(items = []) {
     const existingOj = new Set(data.problems.map((p) => String(p.ojId || '').trim().toUpperCase()))
     const existingIds = new Set(data.problems.map((p) => p.id))
@@ -213,7 +213,7 @@ export function createStore(dataDir) {
       if (!ojId || existingOj.has(ojId)) continue
       let id = 'oj-' + ojId.toLowerCase()
       if (existingIds.has(id)) id = id + '-' + Math.random().toString(36).slice(2, 6)
-      const problem = { id, ojId, listName: '', createdAt: now, updatedAt: '' }
+      const problem = { id, ojId, createdAt: now, updatedAt: '' }
       data.problems.push(problem)
       maps.problems.set(id, problem)
       existingOj.add(ojId)

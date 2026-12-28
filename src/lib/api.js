@@ -157,19 +157,9 @@ export async function refreshAllStatements(onProgress = null) {
   return summary
 }
 
-export async function fetchTrainingList(trainingId) {
-  const data = await jsonFetch('/api/oj/training', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ id: trainingId })
-  })
-  if (!data.ok) throw new Error(data.error || '拉取题单失败')
-  return data
-}
-
 /**
  * 登记一道题：先实时拉一次题面确认题号有效（同时写入内存缓存用于展示），
- * 本地数据库只新增题号记录（id / ojId / listName / 时间），不保存题面；
+ * 本地数据库只新增题号记录（id / ojId / 时间），不保存题面；
  * 已存在的题号直接返回（题解按题号保留）。
  */
 export async function importProblemFromOj(ojId) {

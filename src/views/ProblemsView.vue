@@ -3,7 +3,7 @@ import { ref, reactive, computed, watch, onMounted, onBeforeUnmount } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import {
   state, solutionsByProblem, solutionsOf, toggleSelected, setSelected, clearSelection, isSelected,
-  deleteProblem, updateProblem, toast, statementEntryOf, statementOf, catalogOf, reloadState
+  deleteProblem, toast, statementEntryOf, statementOf, catalogOf, reloadState
 } from '../lib/store'
 import { DIFFICULTIES, DIFF_COLORS, diffBadgeClass, fmtTime, readLS, writeLS, downloadBlob, pad2 } from '../lib/utils'
 import { exportPackage } from '../lib/package'
@@ -33,8 +33,6 @@ const editingProblem = ref(null)
 const showImport = ref(false)
 const openMenuId = ref(null)
 const deleting = ref(null)
-const showListModal = ref(false)
-const listInput = ref('')
 const exportingPkg = ref(false)
 
 /* ---------- 自动同步 XDFOJ 全部题目（服务端多页拉取 → 本地硬盘数据库登记题号） ---------- */
@@ -146,9 +144,8 @@ function tagsOf(p) {
   return metaOf(p).tags
 }
 function subOf(p) {
-  const base = p.listName || '未归入题单'
   const s = statementOf(p)
-  return s?.timeLimit ? `${base} · ${s.timeLimit} / ${s.memoryLimit || '—'}` : base
+  return s?.timeLimit ? `${s.timeLimit} / ${s.memoryLimit || '—'}` : ''
 }
 
 /* ---------- 统计与筛选 ---------- */
@@ -166,8 +163,7 @@ const stats = computed(() => {
   return {
     total, withSol, pending: total - withSol, solTotal, monthExports,
     pct: total ? Number(((withSol / total) * 100).toFixed(1)) : 0,
-    avg: total ? (solTotal / total).toFixed(1) : '0',
-    lists: new Set(state.problems.map((p) => p.listName).filter(Boolean)).size
+    avg: total ? (solTotal / total).toFixed(1) : '0'
   }
 })
 
@@ -215,7 +211,7 @@ const filtered = computed(() => {
     if (diff.value && m.difficulty !== diff.value) return false
     if (tag.value && !m.tags.includes(tag.value)) return false
     if (kw) {
-      const hay = [p.ojId, m.title, p.listName, m.difficulty, ...m.tags].join(' ').toLowerCase()
+      const hay = [p.ojId, m.title, m.difficulty, ...m.tags].join(' ').toLowerCase()
       if (!hay.includes(kw)) return false
     }
     return true
@@ -308,19 +304,6 @@ async function exportSelectedPackage() {
   } finally {
     exportingPkg.value = false
   }
-}
-
-function openListModal() {
-  listInput.value = [...new Set(state.problems.filter((p) => state.selectedIds.includes(p.id)).map((p) => p.listName).filter(Boolean))][0] || ''
-  showListModal.value = true
-}
-const existingLists = computed(() => [...new Set(state.problems.map((p) => p.listName).filter(Boolean))])
-async function applyList() {
-  const name = listInput.value.trim()
-  if (!name) { toast('请输入题单名称', 'error'); return }
-  for (const id of state.selectedIds) await updateProblem(id, { listName: name }, { silent: true, touch: false })
-  showListModal.value = false
-  toast(`已将 ${state.selectedIds.length} 道题加入题单「${name}」`)
 }
 
 function closeMenu() { openMenuId.value = null }
@@ -431,7 +414,7 @@ const recentImports = computed(() => getRecentImports().slice(0, 3))
             <div>
               <div class="stat-num">{{ stats.total }}</div>
               <div class="stat-label">题目总数</div>
-              <div class="stat-sub">覆盖 {{ stats.lists }} 个题单</div>
+              <div class="stat-sub">自动同步自 XDFOJ 题库</div>
             </div>
           </div>
           <div class="card stat-card">
@@ -511,7 +494,7 @@ const recentImports = computed(() => getRecentImports().slice(0, 3))
                       <span v-if="p.ojId" class="oj-chip">{{ p.ojId }}</span>
                       <div class="prob-text">
                         <a class="prob-title" :class="{ failed: titleOf(p) === '题面获取失败' }" href="#" :title="titleOf(p)" @click.prevent.stop="openEdit(p)">{{ titleOf(p) }}</a>
-                        <div class="prob-sub ellipsis">{{ subOf(p) }}</div>
+                        <div v-if="subOf(p)" class="prob-sub ellipsis">{{ subOf(p) }}</div>
                       </div>
                     </div>
                   </td>
@@ -570,7 +553,7 @@ const recentImports = computed(() => getRecentImports().slice(0, 3))
               <a class="pc-title" href="#" @click.prevent.stop="openEdit(p)">{{ titleOf(p) }}</a>
               <div class="pc-tags">
                 <span v-for="t in tagsOf(p).slice(0, 3)" :key="t" class="chip static">{{ t }}</span>
-                <span v-if="!tagsOf(p).length" class="muted" style="font-size: 12px">{{ p.listName || '未归入题单' }}</span>
+                <span v-if="!tagsOf(p).length" class="muted" style="font-size: 12px">暂无知识点</span>
               </div>
               <div class="pc-meta">
                 <span class="sol-pill" :class="{ zero: !(solutionsByProblem.get(p.id) || []).length }">{{ (solutionsByProblem.get(p.id) || []).length }} 个解法</span>
@@ -632,7 +615,6 @@ const recentImports = computed(() => getRecentImports().slice(0, 3))
         <span class="fb-count"><b>{{ state.selectedIds.length }}</b> 道题已选</span>
         <div class="fb-sep"></div>
         <button class="fb-btn primary" type="button" @click="goExport"><Icon name="download" :size="15" /> 导出 PDF 题解</button>
-        <button class="fb-btn" type="button" @click="openListModal"><Icon name="folder" :size="15" /> 加入题单</button>
         <button class="fb-btn" type="button" :disabled="exportingPkg" @click="exportSelectedPackage">
           <span v-if="exportingPkg" class="spin"></span><Icon v-else name="package" :size="15" /> 导出数据包
         </button>
@@ -652,20 +634,6 @@ const recentImports = computed(() => getRecentImports().slice(0, 3))
       <template #footer>
         <button class="btn" type="button" @click="deleting = null">取消</button>
         <button class="btn btn-danger" type="button" @click="confirmDelete"><Icon name="trash" :size="15" /> 确认删除</button>
-      </template>
-    </Modal>
-
-    <Modal v-model="showListModal" title="加入题单 / 讲次">
-      <div class="field">
-        <label>题单名称</label>
-        <input v-model="listInput" class="input" placeholder="如：CSP-J 冲刺第 4 讲" @keyup.enter="applyList" />
-      </div>
-      <div v-if="existingLists.length" class="row wrap">
-        <button v-for="l in existingLists" :key="l" class="chip" :class="{ active: listInput === l }" type="button" @click="listInput = l">{{ l }}</button>
-      </div>
-      <template #footer>
-        <button class="btn" type="button" @click="showListModal = false">取消</button>
-        <button class="btn btn-primary" type="button" @click="applyList">确定加入</button>
       </template>
     </Modal>
   </div>

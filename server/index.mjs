@@ -36,7 +36,6 @@ const DEFAULT_CONFIG = {
   problemPath: '/get-problem-detail',
   problemIdParam: 'problemId',
   listPath: '/get-problem-list',
-  trainingPath: '',
   autoSync: true,
   syncImages: true,
   teacherName: '方老师',
@@ -264,8 +263,7 @@ function normalizeProblem(raw, fallbackId) {
     input: asText(field(p, 'input', 'inputDescription', 'inputDesc', 'inputFormat')),
     output: asText(field(p, 'output', 'outputDescription', 'outputDesc', 'outputFormat')),
     samples: asSamples(p),
-    hint: asText(field(p, 'hint', 'tip', 'hintContent', 'remark', 'note', 'sampleExplain')),
-    listName: ''
+    hint: asText(field(p, 'hint', 'tip', 'hintContent', 'remark', 'note', 'sampleExplain'))
   }
 }
 
@@ -654,36 +652,6 @@ async function handleApi(req, res, url) {
         tagId: String(pick('tagId', ''))
       })
       return sendJson(res, 200, { ok: true, demo: false, ...data })
-    } catch (err) {
-      return sendJson(res, 502, { ok: false, error: err.message || String(err) })
-    }
-  }
-
-  if (pathname === '/api/oj/training' && req.method === 'POST') {
-    const body = await readBody(req)
-    try {
-      const cfg = await readConfig()
-      if (cfg.demoMode) {
-        return sendJson(res, 200, {
-          ok: true,
-          title: 'CSP-J 冲刺第 3 讲',
-          items: demoProblems.map((p) => p.ojId)
-        })
-      }
-      if (!cfg.trainingPath) throw new Error('尚未配置题单接口路径（设置 → 高级设置 → 题单接口路径）')
-      let url
-      if (/^https?:\/\//i.test(cfg.trainingPath)) url = cfg.trainingPath.replace('{id}', encodeURIComponent(body.id || ''))
-      else url = buildUrl(cfg, cfg.trainingPath, { trainingId: body.id, id: body.id })
-      const res0 = await fetchWithTimeout(url, { headers: authHeaders(cfg) })
-      const json = await res0.json().catch(() => null)
-      if (!res0.ok || !json) throw new Error(`题单接口返回 HTTP ${res0.status}`)
-      const payload = json.data || json.result || json
-      const arr = Array.isArray(payload) ? payload : payload.problemList || payload.problems || payload.items || payload.list || []
-      const items = (Array.isArray(arr) ? arr : [])
-        .map((x) => (typeof x === 'string' ? x : String(x.problemId || x.pid || x.id || x.problemCode || '')))
-        .filter(Boolean)
-      if (!items.length) throw new Error('题单接口返回中未找到题目编号列表')
-      return sendJson(res, 200, { ok: true, title: payload.title || '', items })
     } catch (err) {
       return sendJson(res, 502, { ok: false, error: err.message || String(err) })
     }

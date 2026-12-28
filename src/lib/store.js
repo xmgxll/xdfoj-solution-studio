@@ -1,4 +1,4 @@
-// 全局响应式状态：题库（只存题号/题单/时间戳）、题解、预设、设置、Toast
+// 全局响应式状态：题库（只存题号/时间戳）、题解、预设、设置、Toast
 // 数据持久化在本地硬盘（由本地 Node 服务写入 server/data/studio/），不依赖浏览器 IndexedDB；
 // 题面（标题正文、描述、样例等）不落库：state.statements 只是本次会话的内存缓存；OJ 题目目录 metadata 单独缓存在 state.catalog。
 import { reactive, computed } from 'vue'
@@ -10,7 +10,7 @@ import {
 } from './remotedb'
 import { migrateLegacyIndexedDbIfNeeded } from './legacy'
 
-export const PROBLEM_LOCAL_FIELDS = ['id', 'ojId', 'listName', 'createdAt', 'updatedAt']
+export const PROBLEM_LOCAL_FIELDS = ['id', 'ojId', 'createdAt', 'updatedAt']
 
 export const DEFAULT_SETTINGS = {
   demoMode: false,
@@ -22,7 +22,6 @@ export const DEFAULT_SETTINGS = {
   problemPath: '/get-problem-detail',
   problemIdParam: 'problemId',
   listPath: '/get-problem-list',
-  trainingPath: '',
   autoSync: true,
   syncImages: true,
   teacherName: '方老师',
@@ -132,15 +131,11 @@ export function setCatalog(items = [], meta = {}) {
   }
 }
 
-/** 把本地题目（id/ojId/listName）与实时题面 / 目录元数据合并成页面展示用的视图对象 */
+/** 把本地题目（id/ojId）与实时题面 / 目录元数据合并成页面展示用的视图对象 */
 export function statementView(p) {
   const s = statementOf(p)
   const base = { ...(p || {}), ojUrl: ojUrlOf(p) }
   return s ? { ...s, ...base } : base
-}
-
-export function allLists() {
-  return [...new Set(state.problems.map((p) => p.listName).filter(Boolean))]
 }
 
 /* ---------------- 加载 ---------------- */
@@ -220,11 +215,10 @@ function touchProblem(problemId) {
 export async function addProblem(data, { silent = false } = {}) {
   const now = nowISO()
   const ojId = stmtKey(data.ojId)
-  // 本地只保存：题号、题单、时间戳；题面实时从 OJ 获取
+  // 本地只保存：题号、时间戳；题面实时从 OJ 获取
   const problem = {
     id: uid('p'),
     ojId,
-    listName: data.listName || '',
     createdAt: now,
     updatedAt: now
   }
@@ -239,7 +233,6 @@ export async function updateProblem(id, patch, { silent = false, touch = true } 
   if (!p) return null
   const allowed = {}
   if ('ojId' in patch) allowed.ojId = stmtKey(patch.ojId)
-  if ('listName' in patch) allowed.listName = patch.listName || ''
   Object.assign(p, allowed)
   if (touch) p.updatedAt = nowISO()
   await putProblem(toPlain(p))
