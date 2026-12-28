@@ -1,14 +1,12 @@
 <script setup>
 import { computed, onMounted } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { useRoute } from 'vue-router'
 import { state, loadAll, toast } from './lib/store'
 import { loadServerSettings, testOjConnection } from './lib/api'
-import { readLS } from './lib/utils'
 import Icon from './components/Icon.vue'
 import ToastHost from './components/ToastHost.vue'
 
 const route = useRoute()
-const router = useRouter()
 
 const bare = computed(() => !!route.meta.bare)
 
@@ -22,24 +20,11 @@ const connLabel = computed(() => {
   return state.connection.mode === 'demo' ? '演示模式 · 已连接' : 'API 已连接'
 })
 
-const editTargetId = computed(() => {
-  const last = readLS('studio:lastProblemId', '')
-  if (last && state.problems.some((p) => p.id === last)) return last
-  return state.problems[0]?.id || ''
-})
-
 function navActive(key) {
   if (key === 'problems') return route.name === 'problems'
-  if (key === 'edit') return route.name === 'edit'
   if (key === 'export') return route.name === 'export'
-  if (key === 'data') return route.name === 'settings' && route.query.tab === 'data'
-  if (key === 'settings') return route.name === 'settings' && route.query.tab !== 'data'
+  if (key === 'settings') return route.name === 'settings'
   return false
-}
-
-function goEdit() {
-  if (editTargetId.value) router.push(`/problems/${editTargetId.value}/edit`)
-  else router.push('/problems')
 }
 
 onMounted(async () => {
@@ -54,7 +39,7 @@ onMounted(async () => {
   if (s.autoSync && s.lastSyncAt) {
     const diff = Date.now() - new Date(s.lastSyncAt).getTime()
     if (diff > 24 * 3600 * 1000) {
-      setTimeout(() => toast('距上次刷新题面已超过 24 小时；题面在打开页面时实时获取，也可到题库点击「刷新全部题面」', 'info', 4500), 1200)
+      setTimeout(() => toast('距上次刷新题面已超过 24 小时；进入题库会自动同步全部题面', 'info', 4500), 1200)
     }
   }
 })
@@ -78,14 +63,8 @@ onMounted(async () => {
         <router-link to="/problems" class="nav-item" :class="{ active: navActive('problems') }">
           <Icon name="book-open" /> 题库
         </router-link>
-        <a href="#" class="nav-item" :class="{ active: navActive('edit'), disabled: !editTargetId }" @click.prevent="goEdit">
-          <Icon name="edit" /> 题解编辑
-        </a>
         <router-link to="/export" class="nav-item" :class="{ active: navActive('export') }">
           <Icon name="download" /> 导出中心
-        </router-link>
-        <router-link to="/settings?tab=data" class="nav-item" :class="{ active: navActive('settings') }">
-          <Icon name="package" /> 数据包
         </router-link>
         <router-link to="/settings" class="nav-item" :class="{ active: navActive('settings') }">
           <Icon name="sliders" /> 设置
@@ -120,7 +99,6 @@ onMounted(async () => {
 </template>
 
 <style scoped>
-.nav-item.disabled { opacity: .45; cursor: not-allowed; }
 main { min-height: calc(100vh - 64px); }
 @media (max-width: 1100px) {
   .topbar { gap: 12px; padding: 0 16px; }

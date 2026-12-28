@@ -36,29 +36,42 @@ const syncing = ref(false)
 const syncProgress = ref({ index: 0, total: 0 })
 const ojCount = computed(() => state.problems.filter((p) => p.ojId).length)
 
-/** 刷新本库全部题目的实时题面（仅更新内存缓存，不写数据库，题解按题号保留） */
-async function syncAllStatements() {
+/** 同步本库全部题目的实时题面（仅更新内存缓存，不写数据库，题解按题号保留）；auto=true 为进入题库页时的自动同步 */
+async function syncAllStatements({ auto = false } = {}) {
   if (syncing.value) return
   const targets = state.problems.filter((p) => p.ojId)
-  if (!targets.length) { toast('题库里还没有带题号的题目，请先从 OJ 导入', 'error'); return }
+  if (!targets.length) {
+    if (!auto) toast('题库里还没有带题号的题目，请先从 OJ 导入', 'error')
+    return
+  }
   syncing.value = true
   syncProgress.value = { index: 0, total: targets.length }
   try {
     const r = await refreshAllStatements((p) => { syncProgress.value = { index: p.index, total: p.total } })
     await persistSettings({ lastSyncAt: nowISO() })
     state.connection = { ...state.connection, checked: true }
+    const source = state.settings.demoMode ? '演示模式' : '实时来自 XDFOJ'
     if (r.failed.length) {
-      toast(`已刷新 ${r.ok} 题，${r.failed.length} 题获取失败：${r.failed[0].ojId} ${r.failed[0].message}`, 'error')
+      toast(`已同步 ${r.ok} 题，${r.failed.length} 题获取失败：${r.failed[0].ojId} ${r.failed[0].message}`, 'error')
     } else {
-      toast(`已刷新 ${r.ok} 题题面（${state.settings.demoMode ? '演示模式' : '实时来自 XDFOJ'}），本地题解不受影响`)
+      toast(`${auto ? '已自动同步' : '已刷新'} ${r.ok} 题题面（${source}），本地题解不受影响`)
     }
   } catch (e) {
-    toast('刷新题面失败：' + (e.message || e), 'error')
+    toast('同步题面失败：' + (e.message || e), 'error')
   } finally {
     syncing.value = false
     syncProgress.value = { index: 0, total: 0 }
   }
 }
+
+// 进入题库页（或题库加载完成）后，自动同步全部带题号题目的实时题面
+let autoSyncStarted = false
+async function maybeAutoSync() {
+  if (autoSyncStarted || syncing.value || !state.ready || !ojCount.value) return
+  autoSyncStarted = true
+  await syncAllStatements({ auto: true })
+}
+watch(() => [state.ready, ojCount.value], maybeAutoSync, { immediate: true })
 
 /* ---------- 题面（实时，不落库）展示辅助 ---------- */
 
@@ -102,16 +115,8 @@ function retryStatement(p) {
   loadStatement(p.ojId, { force: true }).catch(() => {})
 }
 
-// 题目列表加载完成 / 新增题号后，自动为所有带题号的题目预取实时题面（并发去重由 loadStatement 处理）
-watch(
-  () => state.problems.map((p) => p.ojId || '').join('|'),
-  () => {
-    for (const p of state.problems) {
-      if (p.ojId) loadStatement(p.ojId).catch(() => {})
-    }
-  },
-  { immediate: true }
-)
+// 题面加载统一由下方 maybeAutoSync 在进入题库页时批量完成；导入/新增题目时 api.js 已即时拉取题面。
+// 这里不再额外预取，避免和自动同步重复请求。
 
 /* ---------- 统计与筛选 ---------- */
 
@@ -346,14 +351,14 @@ const recentImports = computed(() => getRecentImports().slice(0, 3))
             </div>
           </div>
           <div class="sync-line">
-            {{ state.settings.lastSyncAt ? '上次刷新 ' + fmtTime(state.settings.lastSyncAt) : '题面打开即取，无需手动同步' }}
+            {{ state.settings.lastSyncAt ? '上次同步 ' + fmtTime(state.settings.lastSyncAt) : '进入题库自动同步全部题面' }}
           </div>
           <button class="btn btn-sm btn-block" type="button" @click="showImport = true"><Icon name="cloud" :size="14" /> 从 OJ 导入</button>
-          <button class="btn btn-sm btn-block btn-soft" type="button" :disabled="syncing || !ojCount" @click="syncAllStatements">
+          <button class="btn btn-sm btn-block btn-soft" type="button" :disabled="syncing || !ojCount" @click="syncAllStatements()">
             <span v-if="syncing" class="spin"></span><Icon v-else name="refresh" :size="14" />
-            {{ syncing ? `正在刷新 ${syncProgress.index}/${syncProgress.total}…` : `刷新全部题面（${ojCount}）` }}
+            {{ syncing ? `正在同步 ${syncProgress.index}/${syncProgress.total}…` : `刷新全部题面（${ojCount}）` }}
           </button>
-          <div v-if="ojCount" class="sync-hint">题面实时取自 XDFOJ，本地只存题号与题解；刷新不会改动题解</div>
+          <div v-if="ojCount" class="sync-hint">进入题库自动同步全部题面；题面实时取自 XDFOJ，本地只存题号与题解，同步不会改动题解</div>
           <router-link to="/settings" class="sync-link">同步与 API 设置 <Icon name="arrow-right" :size="13" /></router-link>
         </div>
       </aside>
