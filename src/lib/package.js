@@ -1,7 +1,9 @@
-// 题解数据包（.zip）导入导出 —— 格式 v1
+// 题解数据包（.zip）导入导出 —— 格式 v2
+// 说明：本地数据库不保存题面，所以数据包只包含「题号 + 题单 + 题解」+ 题解里引用的图片资源；
+// 接收方导入后，打开题目 / 导出 PDF 时按题号从 XDFOJ 实时获取题面。
 // 包结构：
 //   manifest.json
-//   problems/<ojId 或 id>.json   { ...problem, solutions: [...] }
+//   problems/<ojId 或 id>.json   { id?, ojId, listName, createdAt, updatedAt, solutions: [...] }
 //   assets/<assetId>.<ext>
 import JSZip from 'jszip'
 import { db, dbTransaction } from './db'
@@ -9,9 +11,7 @@ import { state, solutionsOf } from './store'
 import { uid, nowISO, todayStamp, readLS, writeLS, safeFileName } from './utils'
 
 export const PACKAGE_FORMAT = 'xdfoj-solution-package'
-export const PACKAGE_VERSION = 1
-
-const STATEMENT_FIELDS = ['description', 'inputDesc', 'outputDesc', 'samples', 'hint']
+export const PACKAGE_VERSION = 2
 
 function collectAssetIds(obj, set = new Set()) {
   if (!obj) return set
@@ -29,11 +29,11 @@ function collectAssetIds(obj, set = new Set()) {
 
 /**
  * 生成数据包 Blob
- * @param {object} opts { scope:'all'|'selected'|'list', problemIds:string[], listName:string, include:{snapshots:boolean, assets:boolean, notes:boolean, solutionsOnly:boolean} }
+ * @param {object} opts { scope:'all'|'selected'|'list', problemIds:string[], listName:string, include:{assets:boolean, notes:boolean} }
  */
 export async function buildPackage(opts) {
   const include = {
-    snapshots: true, assets: true, notes: true, solutionsOnly: false,
+    assets: true, notes: true,
     ...(opts.include || {})
   }
   let problems = []
@@ -63,17 +63,17 @@ export async function buildPackage(opts) {
     })
     solutionCount += sols.length
 
-    const out = JSON.parse(JSON.stringify(p))
-    if (include.solutionsOnly || !include.snapshots) {
-      for (const f of STATEMENT_FIELDS) delete out[f]
-      out.statementIncluded = false
-    } else {
-      out.statementIncluded = true
+    // v2：不导出任何题面字段，只保留题号 / 题单 / 题解
+    const out = {
+      ojId: p.ojId || '',
+      listName: p.listName || '',
+      createdAt: p.createdAt,
+      updatedAt: p.updatedAt,
+      solutions: sols
     }
-    out.solutions = sols
     collectAssetIds(out, assetIds)
 
-    let base = safeFileName(p.ojId || p.title || p.id, p.id)
+    let base = safeFileName(p.ojId || p.id, p.id)
     let name = base
     let n = 2
     while (usedNames.has(name.toLowerCase())) name = `${base}-${n++}`
@@ -101,7 +101,8 @@ export async function buildPackage(opts) {
     scope: opts.scope,
     listName: opts.scope === 'list' ? (opts.listName || '') : undefined,
     counts: { problems: problems.length, solutions: solutionCount, assets: assetCount },
-    include
+    include,
+    note: '题面不随包导出，按题号从 XDFOJ 实时获取'
   }
   zip.file('manifest.json', JSON.stringify(manifest, null, 2))
   const blob = await zip.generateAsync({ type: 'blob', compression: 'DEFLATE', compressionOptions: { level: 6 } })
@@ -119,7 +120,7 @@ export async function exportPackage(opts) {
 }
 
 /**
- * 导入数据包
+ * 导入数据包（兼容 v1 旧包：旧包里的题面字段会被忽略，只取题号与题解）
  * @param {File|Blob} file
  * @param {object} opts { mode: 'merge' | 'overwrite', importAssets: boolean, importNotes: boolean }
  */
@@ -164,11 +165,11 @@ export async function importPackage(file, opts = {}) {
     }
   }
 
-  // 2. 题目
+  // 2. 题目（只取题号 / 题单 / 题解；旧包中的题面字段一律忽略）
   const problemFiles = Object.values(zip.files).filter((f) => !f.dir && /^problems\/.+\.json$/i.test(f.name))
   if (!problemFiles.length) throw new Error('数据包中没有题目文件（problems/*.json）')
 
-  const summary = { added: 0, updated: 0, merged: 0, solutionsAdded: 0, assets: assetCount, problems: 0, names: [] }
+  const summary = { added: 0, updated: 0, merged: 0, solutionsAdded: 0, assets: assetCount, problems: 0, skipped: 0, names: [] }
 
   for (const f of problemFiles) {
     let data
@@ -179,14 +180,15 @@ export async function importPackage(file, opts = {}) {
       continue
     }
     const solsIn = Array.isArray(data.solutions) ? data.solutions : []
-    const pdata = { ...data }
-    delete pdata.solutions
+    const ojKey = String(data.ojId || '').trim().toUpperCase()
+    if (!ojKey) {
+      // 没有题号的旧数据无法实时取题面，跳过
+      summary.skipped++
+      continue
+    }
+    const listName = String(data.listName || '')
     const now = nowISO()
-    const ojKey = String(pdata.ojId || '').toLowerCase()
-    const existing = state.problems.find((p) =>
-      (ojKey && String(p.ojId || '').toLowerCase() === ojKey) ||
-      (!ojKey && pdata.title && p.title === pdata.title && !p.ojId)
-    )
+    const existing = state.problems.find((p) => String(p.ojId || '').trim().toUpperCase() === ojKey)
 
     const cleanSol = (s, problemId, orderIdx) => {
       const copy = JSON.parse(JSON.stringify(s))
@@ -204,7 +206,7 @@ export async function importPackage(file, opts = {}) {
     }
 
     if (existing && mode === 'merge') {
-      // 保留本地题面，合并两边的解法（按标题去重）
+      // 保留本地题解与题单，合并两边的解法（按标题去重）
       const localSols = solutionsOf(existing.id)
       const titles = new Set(localSols.map((s) => (s.title || '').trim()))
       let idx = localSols.length ? Math.max(...localSols.map((s) => s.orderIdx ?? 0)) + 1 : 0
@@ -223,39 +225,28 @@ export async function importPackage(file, opts = {}) {
         await db.problems.put(JSON.parse(JSON.stringify(existing)))
       }
       summary.merged++
-      summary.names.push(existing.title)
+      summary.names.push(existing.ojId)
     } else if (existing && mode === 'overwrite') {
-      // 覆盖旧题解与题面
+      // 覆盖旧题解（题号不变，题单以数据包为准）
       const oldSols = solutionsOf(existing.id)
       const newSols = solsIn.map((s, i) => cleanSol(s, existing.id, i))
+      const next = { ...existing, ojId: ojKey, listName, updatedAt: now }
       await dbTransaction(async () => {
         await db.solutions.bulkDelete(oldSols.map((s) => s.id))
         await db.solutions.bulkPut(newSols)
-        await db.problems.put(JSON.parse(JSON.stringify({ ...existing, ...pdata, id: existing.id, createdAt: existing.createdAt, updatedAt: now })))
+        await db.problems.put(JSON.parse(JSON.stringify(next)))
       })
       state.solutions = state.solutions.filter((s) => s.problemId !== existing.id).concat(newSols)
-      Object.assign(existing, pdata, { id: existing.id, updatedAt: now })
+      Object.assign(existing, next)
       summary.updated++
       summary.solutionsAdded += newSols.length
-      summary.names.push(existing.title)
+      summary.names.push(existing.ojId)
     } else {
       const newProblem = {
         id: uid('p'),
-        ojId: pdata.ojId || '',
-        ojUrl: pdata.ojUrl || (pdata.ojId ? `https://code.xdf.cn/oj/problem/${pdata.ojId}` : ''),
-        title: pdata.title || '未命名题目',
-        difficulty: pdata.difficulty || '',
-        timeLimit: pdata.timeLimit || '1000 MS',
-        memoryLimit: pdata.memoryLimit || '256 MB',
-        tags: pdata.tags || [],
-        listName: pdata.listName || '',
-        description: pdata.description || '',
-        inputDesc: pdata.inputDesc || '',
-        outputDesc: pdata.outputDesc || '',
-        samples: pdata.samples || [],
-        hint: pdata.hint || '',
-        snapshotAt: pdata.snapshotAt || now,
-        createdAt: pdata.createdAt || now,
+        ojId: ojKey,
+        listName,
+        createdAt: data.createdAt || now,
         updatedAt: now
       }
       const newSols = solsIn.map((s, i) => cleanSol(s, newProblem.id, i))
@@ -267,7 +258,7 @@ export async function importPackage(file, opts = {}) {
       state.solutions.push(...newSols)
       summary.added++
       summary.solutionsAdded += newSols.length
-      summary.names.push(newProblem.title)
+      summary.names.push(newProblem.ojId)
     }
     summary.problems++
   }

@@ -32,6 +32,32 @@ function fatal(root, message) {
   root.innerHTML = `<div class="print-fatal"><h2>无法生成 PDF 讲义</h2><p>${esc(message)}</p><a href="/export">返回导出中心</a></div>`
 }
 
+/**
+ * 导出 / 预览时实时向 XDFOJ 拉取题面（本地数据库不保存题面，只存题号与题解）。
+ * 拉取失败不影响导出：返回 error，由调用方降级为「题面获取失败」提示，仅排版本地题解。
+ */
+async function fetchLiveStatement(ojId) {
+  try {
+    const res = await fetch('/api/oj/problem?id=' + encodeURIComponent(ojId))
+    let data = null
+    try { data = await res.json() } catch { /* ignore */ }
+    if (!res.ok || !data || !data.ok || !data.problem) {
+      throw new Error(data?.error || `HTTP ${res.status}`)
+    }
+    const raw = data.problem
+    return {
+      statement: {
+        ...raw,
+        inputDesc: raw.inputDesc ?? raw.input ?? '',
+        outputDesc: raw.outputDesc ?? raw.output ?? ''
+      },
+      error: ''
+    }
+  } catch (e) {
+    return { statement: null, error: e?.message || String(e) }
+  }
+}
+
 /* ---------------- 各区块 HTML ---------------- */
 
 function coverHtml(job, ctx) {
@@ -119,11 +145,14 @@ function sec(title, html) {
   return `<div class="p-sec"><div class="p-h">${esc(title)}</div><div class="p-md">${html}</div></div>`
 }
 
-function problemHtml(job, p, idx, sols, assetUrls) {
+function problemHtml(job, p, idx, sols, assetUrls, stmtError = '') {
   const b = job.blocks?.[p.id] || {}
   const out = []
   out.push(`<section class="problem-block doc" data-prob-id="${esc(p.id)}">`)
   out.push(`<div class="prob-head"><div class="prob-title-row"><span class="t-badge">T${idx + 1}</span><h2 class="prob-title">${esc(p.title)}</h2>${p.ojId ? `<span class="oj-code">${esc(p.ojId)}</span>` : ''}</div></div>`)
+  if (stmtError) {
+    out.push(`<div class="p-sec"><div class="stmt-warn"><b>题面实时获取失败：</b>${esc(stmtError)}。题面相关内容无法显示，以下仅包含本地题解内容。</div></div>`)
+  }
 
   if (b.info) {
     out.push(`<div class="prob-info">
@@ -278,6 +307,24 @@ async function run() {
     }
     if (!items.length) throw new Error('所选题目在本地数据库中已不存在，请回到导出中心重新选择')
 
+    // 1.5 实时拉取每道题的题面（并发；失败时降级为提示，题解照常排版）
+    await Promise.all(items.map(async (it) => {
+      const base = { ...it.p, ojUrl: it.p.ojId ? `https://code.xdf.cn/oj/problem/${it.p.ojId}` : '' }
+      if (!it.p.ojId) {
+        it.p = { ...base, title: '（未登记题号）' }
+        it.stmtError = '该题未登记题号'
+        return
+      }
+      const r = await fetchLiveStatement(it.p.ojId)
+      if (r.statement) {
+        it.p = { ...base, ...r.statement, ojUrl: base.ojUrl }
+        it.stmtError = ''
+      } else {
+        it.p = { ...base, title: '（题面获取失败）' }
+        it.stmtError = r.error || '未知错误'
+      }
+    }))
+
     // 2. 资源地址（asset://id → blob URL）
     const assetUrls = {}
     const ids = new Set()
@@ -312,7 +359,7 @@ async function run() {
       coverMarkup = coverHtml(job, { layout, probCount: items.length, solCount, tags })
     }
     if (layout.showToc) html.push(tocHtml(job, items))
-    items.forEach((it, idx) => html.push(problemHtml(job, it.p, idx, it.sols, assetUrls)))
+    items.forEach((it, idx) => html.push(problemHtml(job, it.p, idx, it.sols, assetUrls, it.stmtError)))
 
     document.title = layout.lectureTitle || '题解讲义'
     root.innerHTML = html.join('\n')

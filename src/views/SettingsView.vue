@@ -14,7 +14,7 @@ const route = useRoute()
 const pkgTab = ref(route.query.tab === 'import' ? 'import' : 'export')
 const scope = ref(state.selectedIds.length ? 'selected' : 'all')
 const selectedList = ref('')
-const include = reactive({ snapshots: true, assets: true, notes: true, solutionsOnly: false })
+const include = reactive({ assets: true, notes: true })
 const exporting = ref(false)
 const lastExport = ref(readLS('studio:lastPackageExport', null))
 
@@ -127,7 +127,7 @@ async function backupAll() {
   try {
     const { blob, filename: fname } = await exportPackage({
       scope: 'all',
-      include: { snapshots: true, assets: true, notes: true, solutionsOnly: false }
+      include: { assets: true, notes: true }
     })
     downloadBlob(blob, `题解工坊-完整备份-${todayStamp()}.zip`)
     lastExport.value = readLS('studio:lastPackageExport', null)
@@ -244,7 +244,7 @@ onMounted(() => {
               <h2 class="card-title">题解数据包</h2>
               <span class="badge b-blue">格式 v{{ PACKAGE_VERSION }}</span>
             </div>
-            <div class="card-sub">把题目与题解打包成 .zip，在学生机 / 另一台电脑上导入即可继续使用</div>
+            <div class="card-sub">把题号与题解打包成 .zip（不含题面，题面按题号从 XDFOJ 实时获取），在另一台电脑导入即可继续使用</div>
           </div>
         </div>
 
@@ -289,23 +289,16 @@ onMounted(() => {
           <div class="field-block">
             <div class="blk-label">包含内容</div>
             <div class="ck-grid">
-              <button class="ck-item" :class="{ on: include.snapshots }" type="button" @click="include.snapshots = !include.snapshots">
-                <span class="ck" :class="{ on: include.snapshots }"><Icon v-if="include.snapshots" name="check" /></span>
-                <span><b>题面快照</b><i>题目描述、输入输出、样例、提示</i></span>
-              </button>
               <button class="ck-item" :class="{ on: include.assets }" type="button" @click="include.assets = !include.assets">
                 <span class="ck" :class="{ on: include.assets }"><Icon v-if="include.assets" name="check" /></span>
-                <span><b>图片资源</b><i>题面中引用的图片一并打包</i></span>
+                <span><b>图片资源</b><i>题解中引用的图片一并打包</i></span>
               </button>
               <button class="ck-item" :class="{ on: include.notes }" type="button" @click="include.notes = !include.notes">
                 <span class="ck" :class="{ on: include.notes }"><Icon v-if="include.notes" name="check" /></span>
                 <span><b>老师备注</b><i>易错点 / 老师备注文本</i></span>
               </button>
-              <button class="ck-item" :class="{ on: include.solutionsOnly }" type="button" @click="include.solutionsOnly = !include.solutionsOnly">
-                <span class="ck" :class="{ on: include.solutionsOnly }"><Icon v-if="include.solutionsOnly" name="check" /></span>
-                <span><b>仅题解</b><i>不导出题面，只保留题解内容</i></span>
-              </button>
             </div>
+            <div class="pkg-note">数据包只包含题号、题单与题解，不包含题面；导入后题目按题号实时显示 OJ 题面。</div>
           </div>
 
           <div class="export-row">
@@ -373,14 +366,14 @@ onMounted(() => {
                 <span class="radio-dot"></span>
                 <div class="grow">
                   <b>合并题解（保留两边）</b>
-                  <span>同题号保留本地题面，按解法标题去重后追加数据包里的新解法</span>
+                  <span>同题号保留本地题解与题单，按解法标题去重后追加数据包里的新解法</span>
                 </div>
               </div>
               <div class="radio-card" :class="{ on: importMode === 'overwrite' }" @click="importMode = 'overwrite'">
                 <span class="radio-dot"></span>
                 <div class="grow">
                   <b>覆盖旧题解</b>
-                  <span>用数据包内的题面与题解整体替换本地同题号题目</span>
+                  <span>用数据包内的题解整体替换本地同题号题解（题号不变）</span>
                 </div>
               </div>
             </div>
@@ -389,7 +382,7 @@ onMounted(() => {
           <div class="ck-grid two">
             <button class="ck-item" :class="{ on: importAssets }" type="button" @click="importAssets = !importAssets">
               <span class="ck" :class="{ on: importAssets }"><Icon v-if="importAssets" name="check" /></span>
-              <span><b>导入图片资源</b><i>恢复题面中引用的图片</i></span>
+              <span><b>导入图片资源</b><i>恢复题解中引用的图片</i></span>
             </button>
             <button class="ck-item" :class="{ on: importNotes }" type="button" @click="importNotes = !importNotes">
               <span class="ck" :class="{ on: importNotes }"><Icon v-if="importNotes" name="check" /></span>
@@ -497,23 +490,6 @@ onMounted(() => {
             </div>
           </div>
 
-          <div class="switch-list">
-            <div class="switch-row">
-              <div class="grow">
-                <b>每天 08:00 自动同步题面</b>
-                <span>开启后，打开应用时若距上次同步超过 24 小时会提醒你重新同步</span>
-              </div>
-              <button class="switch" :class="{ on: form.autoSync }" type="button" role="switch" :aria-checked="form.autoSync" @click="form.autoSync = !form.autoSync"></button>
-            </div>
-            <div class="switch-row">
-              <div class="grow">
-                <b>同步时下载图片并转存本地</b>
-                <span>通过本地服务代理下载题面图片，保存到 IndexedDB，导出 PDF 时离线可用</span>
-              </div>
-              <button class="switch" :class="{ on: form.syncImages }" type="button" role="switch" :aria-checked="form.syncImages" @click="form.syncImages = !form.syncImages"></button>
-            </div>
-          </div>
-
           <div class="api-actions">
             <button class="btn" type="button" :disabled="testing" @click="onTest">
               <span v-if="testing" class="spin"></span><Icon v-else name="zap" :size="15" /> {{ testing ? '测试中…' : '测试连接' }}
@@ -563,8 +539,8 @@ onMounted(() => {
             </div>
             <div class="cap">
               <span class="cap-ic green"><Icon name="refresh" :size="16" /></span>
-              <b>更新检测</b>
-              <span>{{ form.autoSync ? '已开启' : '已关闭' }}</span>
+              <b>题面缓存</b>
+              <span>仅本次会话 · 不落库</span>
             </div>
           </div>
         </div>
@@ -580,7 +556,7 @@ onMounted(() => {
           <span class="badge b-gray">IndexedDB · 仅保存在当前浏览器</span>
         </div>
         <div class="storage-sub">
-          题解不经过服务器保存；清除浏览器站点数据前，建议先导出一次完整备份。
+            本地只保存题号、题单与题解，题面在打开页面 / 导出时从 XDFOJ 实时获取；清除浏览器站点数据前，建议先导出一次完整备份。
           <template v-if="storage.ok"> 当前占用约 <b>{{ formatBytes(storage.usage) }}</b> / 可用约 {{ formatBytes(storage.quota) }}（{{ storage.pct }}%）。</template>
         </div>
         <div class="storage-progress"><div class="sp-fill" :style="{ width: Math.max(storage.pct, 1.5) + '%' }"></div></div>

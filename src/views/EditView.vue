@@ -3,9 +3,9 @@ import { ref, reactive, computed, watch, onBeforeUnmount, nextTick } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
   state, problemById, solutionsOf, addSolution, updateSolution, deleteSolution, duplicateSolution,
-  setSelected, toast
+  setSelected, toast, statementEntryOf, statementOf, ojUrlOf
 } from '../lib/store'
-import { importProblemFromOj } from '../lib/api'
+import { loadStatement, refreshStatement } from '../lib/api'
 import { renderMarkdown, langLabel, countChars } from '../lib/markdown'
 import {
   fmtTime, pad2, diffBadgeClass, readLS, writeLS, uid, DIFFICULTIES
@@ -22,6 +22,23 @@ const router = useRouter()
 
 const problem = computed(() => problemById(String(route.params.id)))
 const solutions = computed(() => (problem.value ? solutionsOf(problem.value.id) : []))
+// 题面实时取自 XDFOJ（内存缓存，不落库）
+const stmtEntry = computed(() => (problem.value ? statementEntryOf(problem.value) : null))
+const stmt = computed(() => (problem.value ? statementOf(problem.value) : null))
+const stmtTitle = computed(() => {
+  if (stmt.value?.title) return stmt.value.title
+  if (!problem.value?.ojId) return '未登记题号'
+  const e = stmtEntry.value
+  if (!e || e.loading) return '正在获取题面…'
+  return e.error ? '题面获取失败' : '待获取题面'
+})
+
+function ensureStatement() {
+  const p = problem.value
+  if (!p || !p.ojId) return
+  loadStatement(p.ojId).catch(() => {})
+}
+watch(() => [problem.value?.id, problem.value?.ojId], ensureStatement, { immediate: true })
 const activeIdx = ref(0)
 const activeSolution = computed(() => solutions.value[activeIdx.value] || solutions.value[0] || null)
 
@@ -216,14 +233,23 @@ async function copyCode(c) {
 /* ---------- 题面 / 导航 ---------- */
 
 async function resync() {
-  if (!problem.value?.ojId) { toast('该题没有题号，无法从 OJ 同步', 'error'); return }
+  const p = problem.value
+  if (!p?.ojId) { toast('该题没有登记题号，无法从 OJ 获取题面', 'error'); return }
+  if (resyncing.value) return
   resyncing.value = true
   try {
     await persistNow()
-    const r = await importProblemFromOj(problem.value.ojId)
-    toast(`已重新同步「${r.problem.title}」的题面快照`)
-  } catch (e) {
-    toast('同步失败：' + (e.message || e), 'error')
+    try {
+      await refreshStatement(p.ojId)
+    } catch (e) {
+      toast('刷新题面失败：' + (e.message || e), 'error')
+      return
+    }
+    if (stmtEntry.value?.error) {
+      toast('刷新失败，当前显示上次获取的题面：' + stmtEntry.value.error, 'error')
+    } else {
+      toast(`已刷新题面「${stmt.value?.title || p.ojId}」（实时来自 XDFOJ，题解不受影响）`)
+    }
   } finally {
     resyncing.value = false
   }
@@ -266,7 +292,7 @@ onBeforeUnmount(() => {
       <div class="crumbs">
         <button class="crumb-link" type="button" @click="backToList">题库</button>
         <Icon name="chevron-right" :size="14" class="crumb-sep" />
-        <span class="crumb-cur ellipsis">{{ problem.ojId ? problem.ojId + ' · ' : '' }}{{ problem.title }}</span>
+        <span class="crumb-cur ellipsis">{{ problem.ojId ? problem.ojId + ' · ' : '' }}{{ stmtTitle }}</span>
       </div>
       <div class="row sub-actions">
         <span class="saved-tip">
@@ -280,68 +306,97 @@ onBeforeUnmount(() => {
     </div>
 
     <div class="edit-layout">
-      <!-- 左：题面快照 -->
+      <!-- 左：题面（实时取自 XDFOJ，不落库） -->
       <aside class="card stmt-card">
         <div class="stmt-head">
           <div class="row-between">
             <div class="row wrap" style="gap: 8px">
               <span v-if="problem.ojId" class="oj-chip">{{ problem.ojId }}</span>
-              <span class="badge" :class="diffBadgeClass(problem.difficulty)">{{ problem.difficulty || '未分级' }}</span>
-              <span class="badge b-gray">{{ problem.timeLimit }}</span>
-              <span class="badge b-gray">{{ problem.memoryLimit }}</span>
-              <span class="badge b-gray">满分 100</span>
+              <span v-if="stmt?.difficulty" class="badge" :class="diffBadgeClass(stmt.difficulty)">{{ stmt.difficulty }}</span>
+              <span v-if="stmt?.timeLimit" class="badge b-gray">{{ stmt.timeLimit }}</span>
+              <span v-if="stmt?.memoryLimit" class="badge b-gray">{{ stmt.memoryLimit }}</span>
+              <span v-if="stmtEntry?.loading" class="badge b-blue"><span class="spin" style="width: 10px; height: 10px"></span> 获取中</span>
             </div>
-            <button class="btn btn-icon btn-ghost" type="button" title="编辑题目信息" @click="showEditInfo = true">
+            <button class="btn btn-icon btn-ghost" type="button" title="编辑题目信息（题号 / 题单）" @click="showEditInfo = true">
               <Icon name="edit" :size="16" />
             </button>
           </div>
-          <h2 class="stmt-title">{{ problem.title }}</h2>
+          <h2 class="stmt-title" :class="{ loading: !stmt && (stmtEntry?.loading || !stmtEntry), failed: !stmt && stmtEntry?.error }">{{ stmtTitle }}</h2>
           <div class="row wrap stmt-meta">
-            <a v-if="problem.ojUrl" class="stmt-link" :href="problem.ojUrl" target="_blank" rel="noopener">
+            <a v-if="ojUrlOf(problem)" class="stmt-link" :href="ojUrlOf(problem)" target="_blank" rel="noopener">
               在 XDFOJ 查看原题 <Icon name="external" :size="13" />
             </a>
             <span v-if="problem.listName" class="stmt-list"><Icon name="folder" :size="13" /> {{ problem.listName }}</span>
-            <span v-for="t in problem.tags" :key="t" class="chip static">{{ t }}</span>
+            <span v-for="t in (stmt?.tags || [])" :key="t" class="chip static">{{ t }}</span>
           </div>
         </div>
 
         <div class="stmt-body">
-          <section class="stmt-sec">
-            <h4>题目描述</h4>
-            <div v-if="problem.description" class="md-body" v-html="md(problem.description)"></div>
-            <p v-else class="muted">暂无题目描述，可点击右上角编辑题目信息补充，或从 OJ 重新同步。</p>
-          </section>
-          <section v-if="problem.inputDesc" class="stmt-sec">
-            <h4>输入描述</h4>
-            <div class="md-body" v-html="md(problem.inputDesc)"></div>
-          </section>
-          <section v-if="problem.outputDesc" class="stmt-sec">
-            <h4>输出描述</h4>
-            <div class="md-body" v-html="md(problem.outputDesc)"></div>
-          </section>
-          <section v-if="problem.samples?.length" class="stmt-sec">
-            <h4>样例</h4>
-            <div v-for="(s, i) in problem.samples" :key="i" class="sample-grid">
-              <div class="sample-box">
-                <div class="sample-cap">输入 #{{ i + 1 }}</div>
-                <pre>{{ s.input }}</pre>
-              </div>
-              <div class="sample-box">
-                <div class="sample-cap">输出 #{{ i + 1 }}</div>
-                <pre>{{ s.output }}</pre>
-              </div>
+          <!-- 首次加载中 -->
+          <div v-if="!stmt && stmtEntry?.loading" class="stmt-state">
+            <span class="spin"></span>
+            <b>正在从 XDFOJ 获取题面…</b>
+            <p class="muted">题面实时读取，不保存在本地；你的题解不受影响。</p>
+          </div>
+          <!-- 获取失败且没有缓存 -->
+          <div v-else-if="!stmt && (stmtEntry?.error || !problem.ojId)" class="stmt-state err">
+            <Icon name="alert" :size="22" />
+            <b>{{ problem.ojId ? '题面获取失败' : '该题尚未登记题号' }}</b>
+            <p v-if="problem.ojId">{{ stmtEntry?.error || 'OJ 没有返回题面数据' }}</p>
+            <p v-else class="muted">点击右上角编辑题目信息，填写 XDFOJ 题号后即可实时获取题面。</p>
+            <button v-if="problem.ojId" class="btn btn-sm" type="button" :disabled="resyncing" @click="resync">
+              <span v-if="resyncing" class="spin"></span><Icon v-else name="refresh" :size="14" /> 重试
+            </button>
+          </div>
+          <template v-else-if="stmt">
+            <!-- 刷新失败但保留上次题面 -->
+            <div v-if="stmtEntry?.error" class="stmt-stale">
+              <Icon name="alert" :size="14" /> 刷新失败，当前显示上次获取的题面：{{ stmtEntry.error }}
             </div>
-          </section>
-          <section v-if="problem.hint" class="stmt-sec">
-            <h4>提示 / 数据范围</h4>
-            <div class="md-body" v-html="md(problem.hint)"></div>
-          </section>
+            <section class="stmt-sec">
+              <h4>题目描述</h4>
+              <div v-if="stmt.description" class="md-body" v-html="md(stmt.description)"></div>
+              <p v-else class="muted">OJ 题面暂无题目描述。</p>
+            </section>
+            <section v-if="stmt.inputDesc" class="stmt-sec">
+              <h4>输入描述</h4>
+              <div class="md-body" v-html="md(stmt.inputDesc)"></div>
+            </section>
+            <section v-if="stmt.outputDesc" class="stmt-sec">
+              <h4>输出描述</h4>
+              <div class="md-body" v-html="md(stmt.outputDesc)"></div>
+            </section>
+            <section v-if="stmt.samples?.length" class="stmt-sec">
+              <h4>样例</h4>
+              <div v-for="(s, i) in stmt.samples" :key="i" class="sample-grid">
+                <div class="sample-box">
+                  <div class="sample-cap">输入 #{{ i + 1 }}</div>
+                  <pre>{{ s.input }}</pre>
+                </div>
+                <div class="sample-box">
+                  <div class="sample-cap">输出 #{{ i + 1 }}</div>
+                  <pre>{{ s.output }}</pre>
+                </div>
+              </div>
+            </section>
+            <section v-if="stmt.hint" class="stmt-sec">
+              <h4>提示 / 数据范围</h4>
+              <div class="md-body" v-html="md(stmt.hint)"></div>
+            </section>
+          </template>
+          <div v-else class="stmt-state">
+            <b>等待获取题面…</b>
+          </div>
         </div>
 
         <div class="stmt-foot">
-          <span class="muted"><Icon name="clock" :size="14" /> 题面快照 同步于 {{ fmtTime(problem.snapshotAt) }}</span>
-          <button class="btn btn-sm" type="button" :disabled="resyncing" @click="resync">
-            <span v-if="resyncing" class="spin"></span><Icon v-else name="refresh" :size="14" /> 重新同步
+          <span class="muted">
+            <Icon name="clock" :size="14" />
+            <template v-if="stmtEntry?.fetchedAt">题面实时来自 XDFOJ · {{ fmtTime(stmtEntry.fetchedAt) }} 获取</template>
+            <template v-else>题面实时来自 XDFOJ · 尚未获取</template>
+          </span>
+          <button class="btn btn-sm" type="button" :disabled="resyncing || !problem.ojId" @click="resync">
+            <span v-if="resyncing" class="spin"></span><Icon v-else name="refresh" :size="14" /> {{ resyncing ? '刷新中…' : '刷新题面' }}
           </button>
         </div>
       </aside>
@@ -486,6 +541,22 @@ onBeforeUnmount(() => {
 .stmt-card { position: sticky; top: 82px; max-height: calc(100vh - 100px); display: flex; flex-direction: column; overflow: hidden; }
 .stmt-head { padding: 18px 20px 14px; border-bottom: 1px solid var(--line-2); }
 .stmt-title { margin: 12px 0 8px; font-size: 21px; font-weight: 800; letter-spacing: -.3px; line-height: 1.3; }
+.stmt-title.loading { color: var(--ink-3); font-weight: 700; }
+.stmt-title.failed { color: #B42318; font-weight: 700; }
+.stmt-state {
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px;
+  text-align: center; padding: 42px 16px; color: var(--ink-2); font-size: 13px; line-height: 1.6;
+}
+.stmt-state b { font-size: 14px; color: var(--ink); }
+.stmt-state p { margin: 0; max-width: 320px; }
+.stmt-state.err .ic { color: var(--red); }
+.stmt-state.err b { color: #9B2C24; }
+.stmt-state .btn { margin-top: 4px; }
+.stmt-stale {
+  display: flex; align-items: flex-start; gap: 6px; margin: 10px 0 2px; padding: 8px 10px; border-radius: 9px;
+  background: #FFF7E8; border: 1px solid #F5DDB5; color: #8A4B0F; font-size: 12.5px; line-height: 1.55;
+}
+.stmt-stale .ic { flex: none; margin-top: 2px; }
 .stmt-meta { gap: 8px; font-size: 12.5px; }
 .stmt-link { display: inline-flex; align-items: center; gap: 4px; color: var(--primary); font-weight: 600; }
 .stmt-link:hover { text-decoration: underline; }

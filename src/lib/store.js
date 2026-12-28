@@ -1,6 +1,7 @@
-// 全局响应式状态：题库、解法、预设、设置、资源 URL、选择状态与 Toast
+// 全局响应式状态：题库（只有题号/题单）、题解、预设、设置、Toast
+// 注意：题面（标题、描述、样例等）不落库，state.statements 只是本次会话的内存缓存，刷新页面即丢弃。
 import { reactive, computed } from 'vue'
-import { db, dbTransaction } from './db'
+import { db, dbTransaction, PROBLEM_LOCAL_FIELDS } from './db'
 import { seedData } from './seed'
 import { uid, nowISO, readLS, writeLS } from './utils'
 
@@ -29,6 +30,8 @@ export const state = reactive({
   presets: [],
   selectedIds: readLS('studio:selected', []),
   settings: { ...DEFAULT_SETTINGS },
+  // 题面实时缓存（仅内存）：key = 题号大写 → { loading, data, error, fetchedAt }
+  statements: {},
   assetUrls: {},
   serverOnline: false,
   connection: { ok: false, checked: false, mode: 'demo', latency: 0, message: '' },
@@ -75,12 +78,32 @@ export function problemById(id) {
   return state.problems.find((p) => p.id === id)
 }
 
-export function allTags() {
-  const counter = new Map()
-  for (const p of state.problems) {
-    for (const t of p.tags || []) counter.set(t, (counter.get(t) || 0) + 1)
-  }
-  return [...counter.entries()].map(([name, count]) => ({ name, count })).sort((a, b) => b.count - a.count || a.name.localeCompare(b.name, 'zh'))
+/* ---------------- 题面（实时，不落库） ---------------- */
+
+export function stmtKey(ojId) {
+  return String(ojId || '').trim().toUpperCase()
+}
+
+export function ojUrlOf(p) {
+  return p?.ojId ? `https://code.xdf.cn/oj/problem/${p.ojId}` : ''
+}
+
+/** 题面缓存条目：{ loading, data, error, fetchedAt } | null */
+export function statementEntryOf(p) {
+  const k = stmtKey(p?.ojId)
+  return k ? (state.statements[k] || null) : null
+}
+
+/** 已取到的题面（未加载/失败时为 null） */
+export function statementOf(p) {
+  return statementEntryOf(p)?.data || null
+}
+
+/** 把本地题目（id/ojId/listName）与实时题面合并成页面展示用的视图对象 */
+export function statementView(p) {
+  const s = statementOf(p)
+  const base = { ...(p || {}), ojUrl: ojUrlOf(p) }
+  return s ? { ...s, ...base } : base
 }
 
 export function allLists() {
@@ -105,7 +128,9 @@ export async function loadAll() {
     state.problems = ps
     state.solutions = ss
   } else {
-    state.problems = problems
+    // 兜底：即使旧库还没被 v2 迁移清理，也只把本地字段读进内存
+    const pick = (p) => Object.fromEntries(PROBLEM_LOCAL_FIELDS.map((k) => [k, p[k]]))
+    state.problems = problems.map(pick)
     state.solutions = solutions
   }
   state.presets = presets
@@ -151,35 +176,28 @@ function touchProblem(problemId) {
 
 export async function addProblem(data, { silent = false } = {}) {
   const now = nowISO()
+  const ojId = stmtKey(data.ojId)
+  // 本地只保存：题号、题单、时间戳；题面实时从 OJ 获取
   const problem = {
     id: uid('p'),
-    ojId: data.ojId || '',
-    ojUrl: data.ojUrl || (data.ojId ? `https://code.xdf.cn/oj/problem/${data.ojId}` : ''),
-    title: data.title || '未命名题目',
-    difficulty: data.difficulty || '语法入门',
-    timeLimit: data.timeLimit || '1000 MS',
-    memoryLimit: data.memoryLimit || '256 MB',
-    tags: Array.isArray(data.tags) ? data.tags : [],
+    ojId,
     listName: data.listName || '',
-    description: data.description || '',
-    inputDesc: data.inputDesc || '',
-    outputDesc: data.outputDesc || '',
-    samples: data.samples || [],
-    hint: data.hint || '',
-    snapshotAt: data.snapshotAt || now,
     createdAt: now,
     updatedAt: now
   }
-  await db.problems.put(problem)
+  await db.problems.put(toPlain(problem))
   state.problems.unshift(problem)
-  if (!silent) toast(`已添加题目「${problem.title}」`)
+  if (!silent) toast(ojId ? `已添加题号 ${ojId}` : '已添加题目')
   return problem
 }
 
 export async function updateProblem(id, patch, { silent = false, touch = true } = {}) {
   const p = state.problems.find((x) => x.id === id)
   if (!p) return null
-  Object.assign(p, patch)
+  const allowed = {}
+  if ('ojId' in patch) allowed.ojId = stmtKey(patch.ojId)
+  if ('listName' in patch) allowed.listName = patch.listName || ''
+  Object.assign(p, allowed)
   if (touch) p.updatedAt = nowISO()
   await db.problems.put(toPlain(p))
   if (!silent) toast('题目已保存')

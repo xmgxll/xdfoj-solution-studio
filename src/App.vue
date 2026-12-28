@@ -54,7 +54,7 @@ onMounted(async () => {
   if (s.autoSync && s.lastSyncAt) {
     const diff = Date.now() - new Date(s.lastSyncAt).getTime()
     if (diff > 24 * 3600 * 1000) {
-      setTimeout(() => toast('距上次同步题面已超过 24 小时，可到题库点击「从 OJ 导入」重新同步', 'info', 4500), 1200)
+      setTimeout(() => toast('距上次刷新题面已超过 24 小时；题面在打开页面时实时获取，也可到题库点击「刷新全部题面」', 'info', 4500), 1200)
     }
   }
 })

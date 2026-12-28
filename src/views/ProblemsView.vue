@@ -1,13 +1,13 @@
 <script setup>
-import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
+import { ref, computed, watch, onMounted, onBeforeUnmount } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import {
   state, solutionsByProblem, solutionsOf, toggleSelected, setSelected, clearSelection, isSelected,
-  deleteProblem, updateProblem, addProblem, toast
+  deleteProblem, updateProblem, toast, statementEntryOf, statementOf
 } from '../lib/store'
-import { DIFFICULTIES, DIFF_COLORS, diffBadgeClass, fmtTime, readLS, writeLS, downloadBlob, todayStamp, nowISO, pad2 } from '../lib/utils'
+import { DIFFICULTIES, DIFF_COLORS, diffBadgeClass, fmtTime, readLS, writeLS, downloadBlob, todayStamp, pad2, nowISO } from '../lib/utils'
 import { exportPackage } from '../lib/package'
-import { getRecentImports, syncAllProblemsFromOj, persistSettings } from '../lib/api'
+import { getRecentImports, refreshAllStatements, loadStatement, persistSettings } from '../lib/api'
 import Icon from '../components/Icon.vue'
 import ProblemFormModal from '../components/ProblemFormModal.vue'
 import ImportOjModal from '../components/ImportOjModal.vue'
@@ -36,7 +36,7 @@ const syncing = ref(false)
 const syncProgress = ref({ index: 0, total: 0 })
 const ojCount = computed(() => state.problems.filter((p) => p.ojId).length)
 
-/** 按题号（ojId）重新拉取本库全部题目的题面快照；只更新题面字段，题解按题号保留 */
+/** 刷新本库全部题目的实时题面（仅更新内存缓存，不写数据库，题解按题号保留） */
 async function syncAllStatements() {
   if (syncing.value) return
   const targets = state.problems.filter((p) => p.ojId)
@@ -44,22 +44,74 @@ async function syncAllStatements() {
   syncing.value = true
   syncProgress.value = { index: 0, total: targets.length }
   try {
-    const r = await syncAllProblemsFromOj((p) => { syncProgress.value = { index: p.index, total: p.total } })
+    const r = await refreshAllStatements((p) => { syncProgress.value = { index: p.index, total: p.total } })
     await persistSettings({ lastSyncAt: nowISO() })
     state.connection = { ...state.connection, checked: true }
-    const done = r.updated + r.created
     if (r.failed.length) {
-      toast(`已同步 ${done} 题，${r.failed.length} 题失败：${r.failed[0].ojId} ${r.failed[0].message}`, 'error')
+      toast(`已刷新 ${r.ok} 题，${r.failed.length} 题获取失败：${r.failed[0].ojId} ${r.failed[0].message}`, 'error')
     } else {
-      toast(`已同步 ${done} 题题面（${state.settings.demoMode ? '演示模式' : '真实 OJ'}），${r.solutionsKept} 份题解已保留`)
+      toast(`已刷新 ${r.ok} 题题面（${state.settings.demoMode ? '演示模式' : '实时来自 XDFOJ'}），本地题解不受影响`)
     }
   } catch (e) {
-    toast('同步失败：' + (e.message || e), 'error')
+    toast('刷新题面失败：' + (e.message || e), 'error')
   } finally {
     syncing.value = false
     syncProgress.value = { index: 0, total: 0 }
   }
 }
+
+/* ---------- 题面（实时，不落库）展示辅助 ---------- */
+
+function entryOf(p) {
+  return statementEntryOf(p)
+}
+function titleOf(p) {
+  const s = statementOf(p)
+  if (s?.title) return s.title
+  const e = statementEntryOf(p)
+  if (!p.ojId) return '未登记题号'
+  if (!e || e.loading) return '正在获取题面…'
+  return e.error ? '题面获取失败' : '待获取题面'
+}
+function diffOf(p) {
+  return statementOf(p)?.difficulty || ''
+}
+function tagsOf(p) {
+  return statementOf(p)?.tags || []
+}
+function limitsOf(p) {
+  const s = statementOf(p)
+  if (!s) return ''
+  return `${s.timeLimit || '—'} / ${s.memoryLimit || '—'}`
+}
+function stateOf(p) {
+  if (!p.ojId) return 'none'
+  const e = statementEntryOf(p)
+  if (e?.loading) return 'loading'
+  if (e?.data) return 'ok'
+  if (e?.error) return 'error'
+  return 'idle'
+}
+function clockOf(iso) {
+  if (!iso) return ''
+  const d = new Date(iso)
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
+}
+function retryStatement(p) {
+  if (!p.ojId) return
+  loadStatement(p.ojId, { force: true }).catch(() => {})
+}
+
+// 题目列表加载完成 / 新增题号后，自动为所有带题号的题目预取实时题面（并发去重由 loadStatement 处理）
+watch(
+  () => state.problems.map((p) => p.ojId || '').join('|'),
+  () => {
+    for (const p of state.problems) {
+      if (p.ojId) loadStatement(p.ojId).catch(() => {})
+    }
+  },
+  { immediate: true }
+)
 
 /* ---------- 统计与筛选 ---------- */
 
@@ -88,15 +140,20 @@ const viewCounts = computed(() => ({
   recent: state.problems.filter((p) => new Date(p.updatedAt).getTime() >= recentCutoff.value).length
 }))
 
+// 难度 / 知识点统计来自实时题面（未取到或获取失败的题暂不计入）
 const diffCounts = computed(() => {
   const map = {}
-  for (const p of state.problems) map[p.difficulty || '未分级'] = (map[p.difficulty || '未分级'] || 0) + 1
+  for (const p of state.problems) {
+    const d = statementOf(p)?.difficulty
+    if (!d) continue
+    map[d] = (map[d] || 0) + 1
+  }
   return map
 })
 
 const tagList = computed(() => {
   const map = new Map()
-  for (const p of state.problems) for (const t of p.tags || []) map.set(t, (map.get(t) || 0) + 1)
+  for (const p of state.problems) for (const t of tagsOf(p)) map.set(t, (map.get(t) || 0) + 1)
   return [...map.entries()].map(([name, count]) => ({ name, count })).sort((a, b) => b.count - a.count || a.name.localeCompare(b.name, 'zh'))
 })
 const visibleTags = computed(() => (tagsExpanded.value ? tagList.value : tagList.value.slice(0, 10)))
@@ -109,10 +166,12 @@ const filtered = computed(() => {
     if (view.value === 'with' && !(solutionsByProblem.value.get(p.id) || []).length) return false
     if (view.value === 'pending' && (solutionsByProblem.value.get(p.id) || []).length) return false
     if (view.value === 'recent' && new Date(p.updatedAt).getTime() < recentCutoff.value) return false
-    if (diff.value && (p.difficulty || '未分级') !== diff.value) return false
-    if (tag.value && !(p.tags || []).includes(tag.value)) return false
+    const s = statementOf(p)
+    if (diff.value && (s?.difficulty || '') !== diff.value) return false
+    const tags = s?.tags || []
+    if (tag.value && !tags.includes(tag.value)) return false
     if (kw) {
-      const hay = [p.ojId, p.title, p.listName, ...(p.tags || [])].join(' ').toLowerCase()
+      const hay = [p.ojId, s?.title || '', p.listName, ...tags].join(' ').toLowerCase()
       if (!hay.includes(kw)) return false
     }
     return true
@@ -122,7 +181,7 @@ const filtered = computed(() => {
   else if (sort.value === 'created') list = [...list].sort((a, b) => byTime(b.createdAt) - byTime(a.createdAt))
   else if (sort.value === 'title') list = [...list].sort((a, b) => String(a.ojId || '').localeCompare(String(b.ojId || ''), 'zh', { numeric: true }))
   else if (sort.value === 'solutions') list = [...list].sort((a, b) => (solutionsByProblem.value.get(b.id) || []).length - (solutionsByProblem.value.get(a.id) || []).length)
-  else if (sort.value === 'difficulty') list = [...list].sort((a, b) => (diffOrder[a.difficulty] ?? 99) - (diffOrder[b.difficulty] ?? 99))
+  else if (sort.value === 'difficulty') list = [...list].sort((a, b) => (diffOrder[statementOf(a)?.difficulty] ?? 99) - (diffOrder[statementOf(b)?.difficulty] ?? 99))
   return list
 })
 
@@ -165,17 +224,6 @@ function onFormSaved() {
   editingProblem.value = null
 }
 
-async function duplicateAsNew(p) {
-  openMenuId.value = null
-  const copy = { ...p }
-  delete copy.id
-  copy.title = p.title + '（副本）'
-  copy.ojId = ''
-  copy.ojUrl = ''
-  copy.snapshotAt = nowISO()
-  await addProblem(copy)
-}
-
 function askDelete(p) {
   openMenuId.value = null
   deleting.value = p
@@ -197,7 +245,7 @@ async function exportSelectedPackage() {
   try {
     const { blob, filename, manifest } = await exportPackage({
       scope: 'selected', problemIds: [...state.selectedIds],
-      include: { snapshots: true, assets: true, notes: true, solutionsOnly: false }
+      include: { assets: true, notes: true }
     })
     downloadBlob(blob, filename)
     toast(`已导出 ${manifest.counts.problems} 道题的数据包 ${filename}`)
@@ -237,7 +285,7 @@ const recentImports = computed(() => getRecentImports().slice(0, 3))
     <div class="page-head">
       <div>
         <h1 class="page-title">题库</h1>
-        <p class="page-sub">管理 XDFOJ 题目与题解 · 共 {{ stats.total }} 道题，{{ stats.solTotal }} 个解法</p>
+        <p class="page-sub">管理 XDFOJ 题目与题解 · 共 {{ stats.total }} 道题，{{ stats.solTotal }} 个解法 · 题面实时取自 OJ，本地只存题号与题解</p>
       </div>
       <div class="row wrap head-actions">
         <button class="btn" type="button" @click="router.push('/settings?tab=data')"><Icon name="upload" :size="16" /> 导入数据包</button>
@@ -298,14 +346,14 @@ const recentImports = computed(() => getRecentImports().slice(0, 3))
             </div>
           </div>
           <div class="sync-line">
-            {{ state.settings.lastSyncAt ? '上次同步 ' + fmtTime(state.settings.lastSyncAt) : '尚未同步，可从 OJ 导入题目或同步已有题面' }}
+            {{ state.settings.lastSyncAt ? '上次刷新 ' + fmtTime(state.settings.lastSyncAt) : '题面打开即取，无需手动同步' }}
           </div>
           <button class="btn btn-sm btn-block" type="button" @click="showImport = true"><Icon name="cloud" :size="14" /> 从 OJ 导入</button>
           <button class="btn btn-sm btn-block btn-soft" type="button" :disabled="syncing || !ojCount" @click="syncAllStatements">
             <span v-if="syncing" class="spin"></span><Icon v-else name="refresh" :size="14" />
-            {{ syncing ? `正在同步 ${syncProgress.index}/${syncProgress.total}…` : `同步全部题面（${ojCount}）` }}
+            {{ syncing ? `正在刷新 ${syncProgress.index}/${syncProgress.total}…` : `刷新全部题面（${ojCount}）` }}
           </button>
-          <div v-if="ojCount" class="sync-hint">按题号重新拉取题面，只更新题面快照，已写好的题解保持绑定不丢失</div>
+          <div v-if="ojCount" class="sync-hint">题面实时取自 XDFOJ，本地只存题号与题解；刷新不会改动题解</div>
           <router-link to="/settings" class="sync-link">同步与 API 设置 <Icon name="arrow-right" :size="13" /></router-link>
         </div>
       </aside>
@@ -382,7 +430,7 @@ const recentImports = computed(() => getRecentImports().slice(0, 3))
                   <th style="width: 110px">难度</th>
                   <th style="width: 200px">知识点</th>
                   <th style="width: 96px">解法数</th>
-                  <th style="width: 120px">题面快照</th>
+                  <th style="width: 138px">题面（实时）</th>
                   <th style="width: 120px">更新时间</th>
                   <th style="width: 168px">操作</th>
                 </tr>
@@ -390,7 +438,7 @@ const recentImports = computed(() => getRecentImports().slice(0, 3))
               <tbody>
                 <tr v-for="p in filtered" :key="p.id" :class="{ selected: isSelected(p.id) }" @click="toggleRow(p)">
                   <td @click.stop>
-                    <button class="ck" :class="{ on: isSelected(p.id) }" type="button" :aria-label="'选择 ' + p.title" @click="toggleSelected(p.id)">
+                    <button class="ck" :class="{ on: isSelected(p.id) }" type="button" :aria-label="'选择 ' + titleOf(p)" @click="toggleSelected(p.id)">
                       <Icon v-if="isSelected(p.id)" name="check" />
                     </button>
                   </td>
@@ -398,16 +446,20 @@ const recentImports = computed(() => getRecentImports().slice(0, 3))
                     <div class="prob-cell">
                       <span v-if="p.ojId" class="oj-chip">{{ p.ojId }}</span>
                       <div class="prob-text">
-                        <a class="prob-title" href="#" @click.prevent.stop="openEdit(p)">{{ p.title }}</a>
-                        <div class="prob-sub ellipsis">{{ p.listName || '未归入题单' }} · {{ p.timeLimit }} / {{ p.memoryLimit }}</div>
+                        <a class="prob-title" :class="{ loading: stateOf(p) === 'loading', failed: stateOf(p) === 'error' }" href="#" :title="titleOf(p)" @click.prevent.stop="openEdit(p)">{{ titleOf(p) }}</a>
+                        <div class="prob-sub ellipsis">{{ p.listName || '未归入题单' }}<template v-if="limitsOf(p)"> · {{ limitsOf(p) }}</template></div>
                       </div>
                     </div>
                   </td>
-                  <td><span class="badge" :class="diffBadgeClass(p.difficulty)">{{ p.difficulty || '未分级' }}</span></td>
+                  <td>
+                    <span v-if="diffOf(p)" class="badge" :class="diffBadgeClass(diffOf(p))">{{ diffOf(p) }}</span>
+                    <span v-else class="muted">—</span>
+                  </td>
                   <td>
                     <div class="tag-cell">
-                      <span v-for="t in (p.tags || []).slice(0, 2)" :key="t" class="chip static">{{ t }}</span>
-                      <span v-if="(p.tags || []).length > 2" class="chip static more-tag">+{{ p.tags.length - 2 }}</span>
+                      <span v-for="t in tagsOf(p).slice(0, 2)" :key="t" class="chip static">{{ t }}</span>
+                      <span v-if="tagsOf(p).length > 2" class="chip static more-tag">+{{ tagsOf(p).length - 2 }}</span>
+                      <span v-if="!tagsOf(p).length" class="muted">—</span>
                     </div>
                   </td>
                   <td>
@@ -415,7 +467,17 @@ const recentImports = computed(() => getRecentImports().slice(0, 3))
                       {{ (solutionsByProblem.get(p.id) || []).length }} 个解法
                     </span>
                   </td>
-                  <td class="time-cell">{{ fmtTime(p.snapshotAt) }}</td>
+                  <td class="stmt-live-cell" @click.stop>
+                    <span v-if="stateOf(p) === 'loading'" class="st-flag loading"><span class="spin"></span> 获取中</span>
+                    <span v-else-if="stateOf(p) === 'ok'" class="st-flag ok" :class="{ stale: !!entryOf(p)?.error }" :title="entryOf(p)?.error ? '刷新失败：' + entryOf(p).error : '题面实时取自 XDFOJ（仅本次会话缓存）'">
+                      <span class="dot-live"></span>{{ clockOf(entryOf(p)?.fetchedAt) }} 实时
+                    </span>
+                    <button v-else-if="stateOf(p) === 'error'" class="st-flag err" type="button" :title="entryOf(p)?.error || '题面获取失败，点击重试'" @click="retryStatement(p)">
+                      获取失败 · 重试
+                    </button>
+                    <span v-else-if="stateOf(p) === 'none'" class="st-flag err">未登记题号</span>
+                    <span v-else class="st-flag">等待获取</span>
+                  </td>
                   <td class="time-cell">{{ fmtTime(p.updatedAt) }}</td>
                   <td @click.stop>
                     <div class="row action-cell">
@@ -429,7 +491,7 @@ const recentImports = computed(() => getRecentImports().slice(0, 3))
                         <div v-if="openMenuId === p.id" class="dropdown" @click.stop>
                           <button type="button" @click="openForm(p)"><Icon name="edit" :size="15" /> 编辑题目信息</button>
                           <button type="button" @click="openEdit(p)"><Icon name="file-text" :size="15" /> 打开题解编辑</button>
-                          <button type="button" @click="duplicateAsNew(p)"><Icon name="copy" :size="15" /> 复制为新题</button>
+                          <button type="button" @click="retryStatement(p)"><Icon name="refresh" :size="15" /> 刷新题面</button>
                           <button type="button" class="danger" @click="askDelete(p)"><Icon name="trash" :size="15" /> 删除题目</button>
                         </div>
                       </div>
@@ -450,11 +512,13 @@ const recentImports = computed(() => getRecentImports().slice(0, 3))
                   </button>
                   <span v-if="p.ojId" class="oj-chip">{{ p.ojId }}</span>
                 </div>
-                <span class="badge" :class="diffBadgeClass(p.difficulty)">{{ p.difficulty || '未分级' }}</span>
+                <span v-if="diffOf(p)" class="badge" :class="diffBadgeClass(diffOf(p))">{{ diffOf(p) }}</span>
+                <span v-else class="badge b-gray">—</span>
               </div>
-              <a class="pc-title" href="#" @click.prevent.stop="openEdit(p)">{{ p.title }}</a>
+              <a class="pc-title" :class="{ loading: stateOf(p) === 'loading', failed: stateOf(p) === 'error' }" href="#" @click.prevent.stop="openEdit(p)">{{ titleOf(p) }}</a>
               <div class="pc-tags">
-                <span v-for="t in (p.tags || []).slice(0, 3)" :key="t" class="chip static">{{ t }}</span>
+                <span v-for="t in tagsOf(p).slice(0, 3)" :key="t" class="chip static">{{ t }}</span>
+                <span v-if="!tagsOf(p).length" class="muted" style="font-size: 12px">{{ p.listName || '未归入题单' }}</span>
               </div>
               <div class="pc-meta">
                 <span class="sol-pill" :class="{ zero: !(solutionsByProblem.get(p.id) || []).length }">{{ (solutionsByProblem.get(p.id) || []).length }} 个解法</span>
@@ -513,7 +577,7 @@ const recentImports = computed(() => getRecentImports().slice(0, 3))
 
     <Modal :model-value="!!deleting" title="删除题目" @update:model-value="deleting = null">
       <p style="margin: 0; line-height: 1.7">
-        确定删除题目 <b>{{ deleting?.title }}</b> 吗？<br />
+        确定删除题目 <b>{{ titleOf(deleting) }}</b> 吗？<br />
         <span class="muted">该题下的 {{ deleting ? solutionsOf(deleting.id).length : 0 }} 个解法也会一并删除，操作不可恢复。</span>
       </p>
       <template #footer>
@@ -610,6 +674,22 @@ const recentImports = computed(() => getRecentImports().slice(0, 3))
 }
 .sol-pill.zero { background: #F4F6FA; color: var(--ink-3); }
 .time-cell { font-size: 12.5px; color: var(--ink-2); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.prob-title.loading, .pc-title.loading { color: var(--ink-3); font-weight: 600; }
+.prob-title.failed, .pc-title.failed { color: #B42318; }
+.stmt-live-cell { white-space: nowrap; }
+.st-flag {
+  display: inline-flex; align-items: center; gap: 5px; height: 23px; padding: 0 8px; border-radius: 7px;
+  font-size: 11.5px; font-weight: 700; background: #F4F6FA; color: var(--ink-3); border: 0; font-family: inherit;
+  font-variant-numeric: tabular-nums;
+}
+.st-flag.loading { background: #F1F5FF; color: var(--primary); }
+.st-flag.ok { background: var(--green-bg); color: var(--green); }
+.st-flag.ok.stale { background: #FFF7E8; color: #B25E09; }
+.st-flag.err { background: var(--red-bg); color: var(--red); cursor: pointer; }
+.st-flag.err:hover { text-decoration: underline; }
+.dot-live { width: 6px; height: 6px; border-radius: 50%; background: var(--green); flex: none; }
+.st-flag.ok.stale .dot-live { background: #D97706; }
+.st-flag.loading .spin { width: 10px; height: 10px; }
 .action-cell { gap: 4px; }
 .action-cell .btn-sm { height: 31px; padding: 0 11px; }
 .menu-wrap { position: relative; }

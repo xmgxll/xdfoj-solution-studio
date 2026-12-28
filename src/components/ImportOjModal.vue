@@ -3,19 +3,16 @@ import { ref, reactive, watch, computed } from 'vue'
 import Modal from './Modal.vue'
 import Icon from './Icon.vue'
 import { state } from '../lib/store'
-import { importProblemFromOj, importProblemFromPaste, pushRecentImport, testOjConnection, fetchOjProblemList } from '../lib/api'
+import { importProblemFromOj, pushRecentImport, testOjConnection, fetchOjProblemList } from '../lib/api'
 import { extractOjId, diffBadgeClass } from '../lib/utils'
 
 const props = defineProps({ modelValue: { type: Boolean, default: false } })
 const emit = defineEmits(['update:modelValue', 'done'])
 
-const tab = ref('browse') // browse（搜索 OJ 题库）| api（按题号批量）| paste（粘贴题面）
+const tab = ref('browse') // browse（搜索 OJ 题库）| api（按题号批量登记）
 const rawIds = ref('')
 const running = ref(false)
 const results = ref([]) // { id, status: 'waiting'|'running'|'ok'|'error', message }
-
-const paste = ref({ ojId: '', title: '', content: '' })
-const pasteSaving = ref(false)
 
 const isDemo = computed(() => state.settings.demoMode)
 const existingIds = computed(() => new Set(state.problems.map((p) => String(p.ojId || '').toLowerCase()).filter(Boolean)))
@@ -120,13 +117,14 @@ async function runImportIds(ids) {
   let okCount = 0
   for (const item of results.value) {
     item.status = 'running'
-    item.message = '正在拉取题面…'
+    item.message = '正在校验题号并获取题面…'
     try {
       const r = await importProblemFromOj(item.id)
+      const title = r.statement?.title || item.id
       item.status = 'ok'
-      item.message = (r.created ? '已导入' : '已更新题面快照（题解已保留）') + ` · ${r.problem.title}`
+      item.message = (r.created ? '已导入（仅登记题号）' : '已在题库（题解保留）') + ` · ${title}`
       okCount++
-      pushRecentImport({ ojId: item.id, title: r.problem.title, mode: isDemo.value ? 'demo' : 'api', status: 'ok' })
+      pushRecentImport({ ojId: item.id, title, mode: isDemo.value ? 'demo' : 'api', status: 'ok' })
       emit('done', r.problem)
     } catch (e) {
       item.status = 'error'
@@ -137,19 +135,6 @@ async function runImportIds(ids) {
   running.value = false
   if (okCount) emit('done', true)
 }
-
-async function savePaste() {
-  if (!paste.value.content.trim() && !paste.value.title.trim()) return
-  pasteSaving.value = true
-  try {
-    const r = await importProblemFromPaste({ ...paste.value })
-    pushRecentImport({ ojId: paste.value.ojId, title: r.problem.title, mode: 'paste', status: 'ok' })
-    emit('done', r.problem)
-    paste.value = { ojId: '', title: '', content: '' }
-  } finally {
-    pasteSaving.value = false
-  }
-}
 </script>
 
 <template>
@@ -157,7 +142,6 @@ async function savePaste() {
     <div class="seg import-seg">
       <button :class="{ on: tab === 'browse' }" @click="tab = 'browse'"><Icon name="book-open" /> 浏览 OJ 题库</button>
       <button :class="{ on: tab === 'api' }" @click="tab = 'api'"><Icon name="cloud" /> 按题号批量拉取</button>
-      <button :class="{ on: tab === 'paste' }" @click="tab = 'paste'"><Icon name="file-text" /> 粘贴题面兜底</button>
     </div>
 
     <!-- 浏览/搜索 OJ 题库 -->
@@ -168,7 +152,7 @@ async function savePaste() {
           当前为<b>演示模式</b>：列表为内置示例题（P1010、P1005、C2N02、P1017、P1014、P1009）。在「设置」关闭演示模式后，这里会实时搜索真实 XDFOJ 题库。
         </div>
         <div v-else>
-          实时搜索真实 XDFOJ 题库（<span class="mono">GET /get-problem-list</span>）。已导入过的题（标「已在题库」）再次导入只更新题面快照，<b>题解按题号保留</b>。
+          实时搜索真实 XDFOJ 题库（<span class="mono">GET /get-problem-list</span>）。导入只<b>登记题号</b>，题面在打开页面时实时拉取；已导入过的题（标「已在题库」）不会重复添加，<b>题解按题号保留</b>。
         </div>
       </div>
       <div class="browse-bar">
@@ -216,7 +200,7 @@ async function savePaste() {
         </div>
         <div v-else>
           将通过本地服务代理请求 <span class="mono">{{ state.settings.apiBaseUrl }}{{ state.settings.problemPath }}</span>，
-          每行一个题号或题目链接即可批量拉取；已存在的题目按题号更新题面快照，<b>不会覆盖已写好的题解</b>。
+          每行一个题号或题目链接即可批量登记；本地只保存<b>题号与题解</b>，题面实时获取不落库。已存在的题号不会重复添加，<b>不会覆盖已写好的题解</b>。
         </div>
       </div>
       <div class="field">
@@ -230,38 +214,12 @@ async function savePaste() {
         <button class="btn btn-primary" type="button" :disabled="running || !rawIds.trim()" @click="runImport">
           <span v-if="running" class="spin"></span><Icon v-else name="download" :size="15" /> {{ running ? '正在导入…' : '开始导入' }}
         </button>
-        <span class="muted" style="font-size: 12.5px">已存在的题目（按题号匹配）只更新题面快照，不会覆盖已写好的题解。</span>
+        <span class="muted" style="font-size: 12.5px">已存在的题号（按题号匹配）只保留原记录，不会影响已写好的题解。</span>
       </div>
     </template>
 
-    <template v-else>
-      <div class="mode-tip">
-        <Icon name="info" :size="16" />
-        <div>当 API 暂时不可用时，可以直接从 XDFOJ 题目页复制题面文字或 HTML 粘贴到这里，先建题再写题解。</div>
-      </div>
-      <div class="form-row">
-        <div class="field" style="width: 150px">
-          <label>题号</label>
-          <input v-model="paste.ojId" class="input mono" placeholder="P1024" />
-        </div>
-        <div class="field grow">
-          <label>标题</label>
-          <input v-model="paste.title" class="input" placeholder="题目名称" />
-        </div>
-      </div>
-      <div class="field">
-        <label>题面内容（纯文本、Markdown 或富文本 HTML 均可）</label>
-        <textarea v-model="paste.content" class="textarea" rows="7" placeholder="把题目描述、输入输出、样例直接粘贴进来…"></textarea>
-      </div>
-      <div class="row">
-        <button class="btn btn-primary" type="button" :disabled="pasteSaving || (!paste.content.trim() && !paste.title.trim())" @click="savePaste">
-          <span v-if="pasteSaving" class="spin"></span><Icon v-else name="save" :size="15" /> 保存到题库
-        </button>
-      </div>
-    </template>
-
-    <!-- 导入结果（题库浏览 / 批量拉取共用） -->
-    <div v-if="tab !== 'paste' && results.length" class="result-list">
+    <!-- 导入结果（题库浏览 / 批量登记共用） -->
+    <div v-if="results.length" class="result-list">
       <div v-for="r in results" :key="r.id" class="result-item" :class="r.status">
         <span class="oj-chip">{{ r.id }}</span>
         <span class="res-msg grow ellipsis" :title="r.message">{{ r.message }}</span>

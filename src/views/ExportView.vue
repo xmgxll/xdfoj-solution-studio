@@ -1,7 +1,8 @@
 <script setup>
 import { ref, reactive, computed, watch, onMounted, onBeforeUnmount, nextTick } from 'vue'
 import { useRouter } from 'vue-router'
-import { state, solutionsOf, savePreset, toast } from '../lib/store'
+import { state, solutionsOf, savePreset, toast, statementOf, statementEntryOf } from '../lib/store'
+import { loadStatement } from '../lib/api'
 import { readLS, writeLS, nowISO, diffBadgeClass } from '../lib/utils'
 import Icon from '../components/Icon.vue'
 import LayoutDialog from '../components/LayoutDialog.vue'
@@ -24,6 +25,28 @@ const SOL_HINTS = { idea: '思路正文，含公式与图片', complexity: '时�
 /* ---------- 基础数据 ---------- */
 
 const selectedProblems = computed(() => state.problems.filter((p) => state.selectedIds.includes(p.id)))
+
+/* 题面实时取自 XDFOJ（内存缓存，不落库；这里只用于显示标题 / 难度徽标） */
+function titleOf(p) {
+  const s = statementOf(p)
+  if (s?.title) return s.title
+  if (!p.ojId) return '未登记题号'
+  const e = statementEntryOf(p)
+  if (!e || e.loading) return '正在获取题面…'
+  return e.error ? '题面获取失败' : '待获取题面'
+}
+function diffOf(p) {
+  return statementOf(p)?.difficulty || ''
+}
+watch(
+  () => selectedProblems.value.map((p) => p.ojId || '').join('|'),
+  () => {
+    for (const p of selectedProblems.value) {
+      if (p.ojId) loadStatement(p.ojId).catch(() => {})
+    }
+  },
+  { immediate: true }
+)
 
 const blocks = reactive({})
 const expanded = reactive(new Set())
@@ -458,13 +481,14 @@ onBeforeUnmount(() => {
         <div class="tree-body">
           <div v-for="p in selectedProblems" :key="p.id" class="tree-prob">
             <div class="tp-head">
-              <button class="ck" :class="{ on: probAllOn(p.id), partial: probPartial(p.id) }" type="button" :aria-label="'整题全选 ' + p.title" @click="toggleProblem(p.id)">
+              <button class="ck" :class="{ on: probAllOn(p.id), partial: probPartial(p.id) }" type="button" :aria-label="'整题全选 ' + titleOf(p)" @click="toggleProblem(p.id)">
                 <Icon v-if="probAllOn(p.id)" name="check" /><Icon v-else-if="probPartial(p.id)" name="minus" />
               </button>
               <button class="tp-toggle" type="button" @click="toggleExpand(p.id)">
                 <span v-if="p.ojId" class="oj-chip">{{ p.ojId }}</span>
-                <span class="tp-title ellipsis">{{ p.title }}</span>
-                <span class="badge" :class="diffBadgeClass(p.difficulty)">{{ p.difficulty || '未分级' }}</span>
+                <span class="tp-title ellipsis">{{ titleOf(p) }}</span>
+                <span v-if="diffOf(p)" class="badge" :class="diffBadgeClass(diffOf(p))">{{ diffOf(p) }}</span>
+                <span v-else class="badge b-gray">—</span>
                 <Icon :name="expanded.has(p.id) ? 'chevron-down' : 'chevron-right'" :size="15" class="tp-caret" />
               </button>
             </div>

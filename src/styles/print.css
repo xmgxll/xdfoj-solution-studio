@@ -345,6 +345,13 @@ body {
 }
 .code-wrap code { font-family: Consolas, "JetBrains Mono", monospace; background: transparent; padding: 0; }
 
+/* 题面实时获取失败提示（仅本地题解照常导出） */
+.stmt-warn {
+  padding: 8pt 11pt; background: #FFF4E5; border: 0.7pt solid #F3C98F; border-radius: 6pt;
+  color: #8A4B0F; font-size: 9.4pt; line-height: 1.65;
+}
+.stmt-warn b { font-weight: 800; }
+
 /* 易错点 / 老师备注 */
 .notes-box {
   margin-top: 8pt; padding: 7.5pt 11pt;
