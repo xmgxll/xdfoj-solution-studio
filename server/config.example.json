@@ -1,0 +1,15 @@
+{
+  "demoMode": true,
+  "apiBaseUrl": "https://code.xdf.cn/oj/api",
+  "authType": "bearer",
+  "token": "",
+  "tokenHeaderName": "Authorization",
+  "tokenQueryName": "token",
+  "problemPath": "/get-problem-detail",
+  "problemIdParam": "problemId",
+  "listPath": "/get-problem-list",
+  "trainingPath": "",
+  "autoSync": true,
+  "syncImages": true,
+  "teacherName": "方老师"
+}

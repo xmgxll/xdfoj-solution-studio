@@ -1,0 +1,641 @@
+<script setup>
+import { ref, reactive, computed, watch, onMounted, onBeforeUnmount, nextTick } from 'vue'
+import { useRouter } from 'vue-router'
+import { state, solutionsOf, savePreset, toast } from '../lib/store'
+import { readLS, writeLS, nowISO, diffBadgeClass } from '../lib/utils'
+import Icon from '../components/Icon.vue'
+import LayoutDialog from '../components/LayoutDialog.vue'
+import Modal from '../components/Modal.vue'
+
+const router = useRouter()
+
+const TEMPLATES = {
+  student: { label: '学生版', desc: '题面 + 样例 + 思路 + 复杂度 + 代码', flags: { info: 1, desc: 1, io: 1, samples: 1, hint: 0, idea: 1, complexity: 1, code: 1, notes: 0 } },
+  full: { label: '完整版', desc: '包含提示、易错点在内的全部内容', flags: { info: 1, desc: 1, io: 1, samples: 1, hint: 1, idea: 1, complexity: 1, code: 1, notes: 1 } },
+  ideaOnly: { label: '仅题解', desc: '只保留题目信息与题解，不含题面', flags: { info: 1, desc: 0, io: 0, samples: 0, hint: 0, idea: 1, complexity: 1, code: 1, notes: 0 } }
+}
+const STMT_KEYS = ['info', 'desc', 'io', 'samples', 'hint']
+const SOL_KEYS = ['idea', 'complexity', 'code', 'notes']
+const STMT_LABELS = { info: '题目信息', desc: '题目描述', io: '输入 / 输出描述', samples: '样例', hint: '提示 / 数据范围' }
+const SOL_LABELS = { idea: '解题思路', complexity: '复杂度', code: '参考代码', notes: '易错点 / 老师备注' }
+const STMT_HINTS = { info: '题号 · 难度 · 时间 / 内存限制', desc: '题目描述正文', io: '输入描述与输出描述', samples: '样例输入 / 输出', hint: '提示与数据范围' }
+const SOL_HINTS = { idea: '思路正文，含公式与图片', complexity: '时间复杂度 / 空间复杂度', code: 'C++ / Python 参考代码', notes: '老师备注（黄色提示框）' }
+
+/* ---------- 基础数据 ---------- */
+
+const selectedProblems = computed(() => state.problems.filter((p) => state.selectedIds.includes(p.id)))
+
+const blocks = reactive({})
+const expanded = reactive(new Set())
+
+const layout = reactive({
+  lectureTitle: '题解讲义', subtitle: '', teacher: '方老师', date: '', watermark: '内部资料',
+  headerText: '', showCover: true, showToc: true, showLinks: true
+})
+
+function defaultLayout() {
+  const first = selectedProblems.value[0]
+  const now = new Date()
+  const title = first?.listName ? `${first.listName} 题解` : '题解讲义'
+  return {
+    lectureTitle: title,
+    subtitle: 'XDFOJ 题解系统 · 课堂讲义',
+    teacher: state.settings.teacherName || '方老师',
+    date: `${now.getFullYear()} 年 ${now.getMonth() + 1} 月`,
+    watermark: '内部资料',
+    headerText: title,
+    showCover: true,
+    showToc: true,
+    showLinks: true
+  }
+}
+Object.assign(layout, defaultLayout())
+const savedLayout = readLS('studio:exportLayout', null)
+if (savedLayout && typeof savedLayout === 'object') Object.assign(layout, savedLayout)
+
+/* ---------- 内容块初始化 ---------- */
+
+function ensureProblemBlocks(p) {
+  if (!blocks[p.id]) {
+    blocks[p.id] = { info: true, desc: true, io: true, samples: true, hint: false, solutions: {} }
+  }
+  const b = blocks[p.id]
+  for (const s of solutionsOf(p.id)) {
+    if (!b.solutions[s.id]) {
+      b.solutions[s.id] = { idea: true, complexity: true, code: true, notes: !!s.includeNotesInPdf }
+    }
+  }
+}
+
+function ensureAll() {
+  for (const p of selectedProblems.value) {
+    ensureProblemBlocks(p)
+    expanded.add(p.id)
+  }
+}
+
+watch(
+  () => [selectedProblems.value.map((p) => p.id).join('|'), state.solutions.length],
+  () => ensureAll(),
+  { immediate: true }
+)
+
+/* ---------- 勾选树 ---------- */
+
+const cleanSolTitle = (t) => (t || '').replace(/^(解法\s*\d+\s*[·:：\-]?\s*|做法[一二三四五六七八九十\d]*[·:：\-]?\s*)/, '') || '未命名解法'
+
+function stmtAllOn(pid) {
+  const b = blocks[pid]
+  return !!b && STMT_KEYS.every((k) => b[k])
+}
+function solAllOn(pid, sid) {
+  const sb = blocks[pid]?.solutions?.[sid]
+  return !!sb && SOL_KEYS.every((k) => sb[k])
+}
+function solPartial(pid, sid) {
+  const sb = blocks[pid]?.solutions?.[sid]
+  if (!sb) return false
+  const some = SOL_KEYS.some((k) => sb[k])
+  return some && !SOL_KEYS.every((k) => sb[k])
+}
+function probAllOn(pid) {
+  if (!blocks[pid]) return false
+  return stmtAllOn(pid) && solutionsOf(pid).every((s) => solAllOn(pid, s.id))
+}
+function probPartial(pid) {
+  const b = blocks[pid]
+  if (!b) return false
+  let some = STMT_KEYS.some((k) => b[k])
+  for (const s of solutionsOf(pid)) {
+    const sb = b.solutions[s.id]
+    if (sb && SOL_KEYS.some((k) => sb[k])) some = true
+  }
+  return some && !probAllOn(pid)
+}
+function toggleProblem(pid) {
+  const b = blocks[pid]
+  if (!b) return
+  const on = !probAllOn(pid)
+  STMT_KEYS.forEach((k) => { b[k] = on })
+  for (const s of solutionsOf(pid)) {
+    const sb = b.solutions[s.id]
+    if (sb) SOL_KEYS.forEach((k) => { sb[k] = on })
+  }
+}
+function toggleSol(pid, sid) {
+  const sb = blocks[pid]?.solutions?.[sid]
+  if (!sb) return
+  const on = !solAllOn(pid, sid)
+  SOL_KEYS.forEach((k) => { sb[k] = on })
+}
+function toggleLeaf(pid, key) {
+  if (blocks[pid]) blocks[pid][key] = !blocks[pid][key]
+}
+function toggleSolLeaf(pid, sid, key) {
+  const sb = blocks[pid]?.solutions?.[sid]
+  if (sb) sb[key] = !sb[key]
+}
+function toggleExpand(pid) {
+  if (expanded.has(pid)) expanded.delete(pid)
+  else expanded.add(pid)
+}
+function selectAllBlocks() {
+  for (const p of selectedProblems.value) {
+    ensureProblemBlocks(p)
+    const b = blocks[p.id]
+    STMT_KEYS.forEach((k) => { b[k] = true })
+    for (const s of solutionsOf(p.id)) SOL_KEYS.forEach((k) => { if (b.solutions[s.id]) b.solutions[s.id][k] = true })
+  }
+}
+function clearAllBlocks() {
+  for (const p of selectedProblems.value) {
+    const b = blocks[p.id]
+    if (!b) continue
+    STMT_KEYS.forEach((k) => { b[k] = false })
+    for (const s of solutionsOf(p.id)) SOL_KEYS.forEach((k) => { if (b.solutions[s.id]) b.solutions[s.id][k] = false })
+  }
+}
+
+const chosenCount = computed(() => {
+  let n = 0
+  for (const p of selectedProblems.value) {
+    const b = blocks[p.id]
+    if (!b) continue
+    n += STMT_KEYS.filter((k) => b[k]).length
+    for (const s of solutionsOf(p.id)) n += SOL_KEYS.filter((k) => b.solutions[s.id]?.[k]).length
+  }
+  return n
+})
+
+/* ---------- 模板 / 预设 ---------- */
+
+const template = ref('student')
+const showPresetModal = ref(false)
+const presetName = ref('')
+
+function setFlagsForProblem(pid, flags) {
+  const b = blocks[pid]
+  if (!b) return
+  STMT_KEYS.forEach((k) => { b[k] = !!flags[k] })
+  for (const s of solutionsOf(pid)) {
+    const sb = b.solutions[s.id]
+    if (!sb) continue
+    SOL_KEYS.forEach((k) => { sb[k] = !!flags[k] })
+  }
+}
+
+function applyTemplate(key) {
+  const tpl = TEMPLATES[key]
+  if (!tpl) return
+  for (const p of selectedProblems.value) {
+    ensureProblemBlocks(p)
+    setFlagsForProblem(p.id, tpl.flags)
+  }
+  template.value = key
+}
+
+function onTemplateChange(e) {
+  const val = e.target.value
+  if (val.startsWith('preset:')) {
+    const preset = state.presets.find((p) => p.id === val.slice(7))
+    if (preset) applyPreset(preset)
+  } else {
+    applyTemplate(val)
+  }
+}
+
+function applyPreset(preset) {
+  if (preset.layout) Object.assign(layout, defaultLayout(), preset.layout)
+  for (const p of selectedProblems.value) {
+    ensureProblemBlocks(p)
+    const pb = preset.blocks?.[p.id]
+    if (pb) {
+      const b = blocks[p.id]
+      STMT_KEYS.forEach((k) => { b[k] = !!pb[k] })
+      for (const s of solutionsOf(p.id)) {
+        const ps = pb.solutions?.[s.id]
+        b.solutions[s.id] = {
+          idea: ps ? !!ps.idea : true,
+          complexity: ps ? !!ps.complexity : true,
+          code: ps ? !!ps.code : true,
+          notes: ps ? !!ps.notes : false
+        }
+      }
+    } else {
+      setFlagsForProblem(p.id, TEMPLATES[template.value]?.flags || TEMPLATES.student.flags)
+    }
+  }
+  template.value = 'preset:' + preset.id
+  toast(`已应用预设「${preset.name}」`)
+}
+
+function openPresetModal() {
+  presetName.value = ''
+  showPresetModal.value = true
+}
+async function confirmSavePreset() {
+  const name = presetName.value.trim()
+  if (!name) { toast('请输入预设名称', 'error'); return }
+  await savePreset(name, buildJob())
+  showPresetModal.value = false
+  toast(`已保存预设「${name}」`)
+}
+
+/* ---------- 版式弹窗 ---------- */
+
+const showLayout = ref(false)
+function applyLayout(out) {
+  Object.assign(layout, out)
+  toast('版式已更新')
+}
+
+/* ---------- 预览 job ---------- */
+
+function buildJob() {
+  const problems = selectedProblems.value
+  const outBlocks = {}
+  for (const p of problems) {
+    ensureProblemBlocks(p)
+    const b = blocks[p.id]
+    const bs = { info: !!b.info, desc: !!b.desc, io: !!b.io, samples: !!b.samples, hint: !!b.hint, solutions: {} }
+    for (const s of solutionsOf(p.id)) {
+      const sb = b.solutions[s.id]
+      if (!sb) continue
+      if (SOL_KEYS.some((k) => sb[k])) {
+        bs.solutions[s.id] = { idea: !!sb.idea, complexity: !!sb.complexity, code: !!sb.code, notes: !!sb.notes }
+      }
+    }
+    outBlocks[p.id] = bs
+  }
+  return {
+    version: 1,
+    generatedAt: nowISO(),
+    problemIds: problems.map((p) => p.id),
+    blocks: outBlocks,
+    layout: {
+      lectureTitle: layout.lectureTitle, subtitle: layout.subtitle, teacher: layout.teacher, date: layout.date,
+      watermark: layout.watermark, headerText: layout.headerText,
+      showCover: !!layout.showCover, showToc: !!layout.showToc, showLinks: !!layout.showLinks
+    },
+    template: template.value
+  }
+}
+
+const previewKey = ref(0)
+const previewUrl = ref('')
+const previewing = ref(false)
+const previewReady = ref(false)
+const pageCount = ref(0)
+let autoTimer = null
+let fallbackTimer = null
+let lastJobJson = ''
+
+function refreshPreview() {
+  if (!selectedProblems.value.length) return
+  const job = buildJob()
+  lastJobJson = JSON.stringify(job)
+  writeLS('printJob', job)
+  writeLS('studio:exportLayout', {
+    lectureTitle: layout.lectureTitle, subtitle: layout.subtitle, teacher: layout.teacher, date: layout.date,
+    watermark: layout.watermark, headerText: layout.headerText, showCover: !!layout.showCover, showToc: !!layout.showToc, showLinks: !!layout.showLinks
+  })
+  previewing.value = true
+  previewReady.value = false
+  pageCount.value = 0
+  previewKey.value++
+  previewUrl.value = `/print?preview=1&k=${previewKey.value}`
+  clearTimeout(fallbackTimer)
+  fallbackTimer = setTimeout(() => { if (previewing.value) previewing.value = false }, 8000)
+}
+
+function schedulePreview() {
+  if (!selectedProblems.value.length) return
+  previewing.value = true
+  clearTimeout(autoTimer)
+  autoTimer = setTimeout(() => {
+    if (JSON.stringify(buildJob()) === lastJobJson && previewReady.value) { previewing.value = false; return }
+    refreshPreview()
+  }, 650)
+}
+
+watch([blocks, layout, template], () => schedulePreview(), { deep: true })
+
+function onMessage(e) {
+  if (e.origin !== window.location.origin) return
+  const d = e.data || {}
+  if (d.type === 'paged-ready') {
+    clearTimeout(fallbackTimer)
+    previewing.value = false
+    previewReady.value = true
+    pageCount.value = d.pages || 0
+  } else if (d.type === 'paged-error') {
+    clearTimeout(fallbackTimer)
+    previewing.value = false
+    toast('预览生成失败：' + (d.message || '未知错误'), 'error')
+  }
+}
+
+/* ---------- 导出 PDF ---------- */
+
+function exportPdf() {
+  if (!selectedProblems.value.length) return
+  const job = buildJob()
+  writeLS('printJob', job)
+  const history = readLS('studio:exportHistory', [])
+  history.unshift({
+    at: nowISO(),
+    title: layout.lectureTitle,
+    problems: job.problemIds.length,
+    pages: pageCount.value || 0,
+    kind: 'pdf'
+  })
+  writeLS('studio:exportHistory', history.slice(0, 20))
+  const w = window.open('/print?run=1', '_blank')
+  if (!w) toast('浏览器拦截了新窗口，请允许本页弹出窗口后重试', 'error')
+  else toast('已打开排版窗口，在打印对话框中选择「另存为 PDF」')
+}
+
+/* ---------- 步骤条 ---------- */
+
+const step = computed(() => {
+  if (!selectedProblems.value.length) return 1
+  if (previewReady.value && pageCount.value > 0) return 3
+  return 2
+})
+
+function goProblems() { router.push('/problems') }
+
+onMounted(() => {
+  window.addEventListener('message', onMessage)
+  if (selectedProblems.value.length) nextTick(() => refreshPreview())
+})
+onBeforeUnmount(() => {
+  window.removeEventListener('message', onMessage)
+  clearTimeout(autoTimer)
+  clearTimeout(fallbackTimer)
+})
+</script>
+
+<template>
+  <div class="page export-page">
+    <div class="page-head">
+      <div>
+        <h1 class="page-title">导出中心</h1>
+        <p class="page-sub">逐题勾选要导出的内容，右侧实时预览 A4 讲义，一键导出 PDF</p>
+      </div>
+      <div class="row wrap head-actions">
+        <span class="sel-pill">已选 <b>{{ selectedProblems.length }}</b> 道题</span>
+        <button class="btn" type="button" :disabled="!selectedProblems.length" @click="openPresetModal"><Icon name="save" :size="15" /> 保存为预设</button>
+        <button class="btn btn-soft" type="button" :disabled="!selectedProblems.length || previewing" @click="refreshPreview">
+          <span v-if="previewing" class="spin"></span><Icon v-else name="refresh" :size="15" /> 生成预览
+        </button>
+        <button class="btn btn-primary" type="button" :disabled="!selectedProblems.length" @click="exportPdf"><Icon name="download" :size="16" /> 导出 PDF</button>
+      </div>
+    </div>
+
+    <!-- 步骤条 -->
+    <div class="card steps">
+      <div class="step" :class="{ on: step === 1, done: step > 1 }" @click="goProblems">
+        <span class="step-n"><Icon v-if="step > 1" name="check" :size="14" /><template v-else>1</template></span>
+        <div><b>选择题目</b><span>在题库中勾选需要导出的题目</span></div>
+      </div>
+      <Icon name="chevron-right" :size="16" class="step-sep" />
+      <div class="step" :class="{ on: step === 2, done: step > 2 }">
+        <span class="step-n"><Icon v-if="step > 2" name="check" :size="14" /><template v-else>2</template></span>
+        <div><b>内容与版式</b><span>逐题勾选内容块，调整封面与页眉</span></div>
+      </div>
+      <Icon name="chevron-right" :size="16" class="step-sep" />
+      <div class="step" :class="{ on: step === 3 }">
+        <span class="step-n">3</span>
+        <div><b>预览并导出</b><span>确认排版后导出 A4 PDF 发给学生</span></div>
+      </div>
+      <div class="grow"></div>
+      <div class="steps-meta">
+        <span><Icon name="layers" :size="14" /> 已选 {{ chosenCount }} 个内容块</span>
+        <span><Icon name="file-text" :size="14" /> {{ pageCount ? `共 ${pageCount} 页` : '页数计算中…' }}</span>
+      </div>
+    </div>
+
+    <!-- 未选题目 -->
+    <div v-if="!selectedProblems.length" class="card empty" style="margin-top: 18px">
+      <div class="empty-ic"><Icon name="download" :size="26" /></div>
+      <h3>还没有选择要导出的题目</h3>
+      <p>回到题库勾选题目（可以多选），再回来配置每题要导出的内容。</p>
+      <button class="btn btn-primary" type="button" style="margin-top: 12px" @click="goProblems"><Icon name="book-open" :size="16" /> 去题库选择题目</button>
+    </div>
+
+    <!-- 主体两栏 -->
+    <div v-else class="export-layout">
+      <!-- 左：内容勾选树 -->
+      <section class="card tree-card">
+        <div class="tree-head">
+          <div>
+            <div class="card-title">导出内容</div>
+            <div class="card-sub">点击题号可展开 / 收起；勾选父项可整题或整个解法全选</div>
+          </div>
+          <div class="row tree-tools">
+            <button class="link-btn" type="button" @click="selectAllBlocks">全选</button>
+            <span class="muted">·</span>
+            <button class="link-btn" type="button" @click="clearAllBlocks">清空</button>
+          </div>
+        </div>
+
+        <div class="tree-controls">
+          <div class="field" style="min-width: 0">
+            <label>默认模板</label>
+            <select class="select" :value="template" @change="onTemplateChange">
+              <option value="student">学生版（{{ TEMPLATES.student.desc }}）</option>
+              <option value="full">完整版（{{ TEMPLATES.full.desc }}）</option>
+              <option value="ideaOnly">仅题解（{{ TEMPLATES.ideaOnly.desc }}）</option>
+              <optgroup v-if="state.presets.length" label="我的预设">
+                <option v-for="p in state.presets" :key="p.id" :value="'preset:' + p.id">{{ p.name }}</option>
+              </optgroup>
+            </select>
+          </div>
+          <button class="btn layout-btn" type="button" @click="showLayout = true"><Icon name="layout" :size="15" /> 封面与版式</button>
+        </div>
+
+        <div class="tree-body">
+          <div v-for="p in selectedProblems" :key="p.id" class="tree-prob">
+            <div class="tp-head">
+              <button class="ck" :class="{ on: probAllOn(p.id), partial: probPartial(p.id) }" type="button" :aria-label="'整题全选 ' + p.title" @click="toggleProblem(p.id)">
+                <Icon v-if="probAllOn(p.id)" name="check" /><Icon v-else-if="probPartial(p.id)" name="minus" />
+              </button>
+              <button class="tp-toggle" type="button" @click="toggleExpand(p.id)">
+                <span v-if="p.ojId" class="oj-chip">{{ p.ojId }}</span>
+                <span class="tp-title ellipsis">{{ p.title }}</span>
+                <span class="badge" :class="diffBadgeClass(p.difficulty)">{{ p.difficulty || '未分级' }}</span>
+                <Icon :name="expanded.has(p.id) ? 'chevron-down' : 'chevron-right'" :size="15" class="tp-caret" />
+              </button>
+            </div>
+
+            <div v-show="expanded.has(p.id)" class="tp-body">
+              <!-- 题面内容块 -->
+              <div class="leaf-row">
+                <span class="leaf-group-label">题目</span>
+                <div class="leaf-list">
+                  <div v-for="k in STMT_KEYS" :key="k" class="leaf">
+                    <button class="ck sm" :class="{ on: blocks[p.id]?.[k] }" type="button" @click="toggleLeaf(p.id, k)">
+                      <Icon v-if="blocks[p.id]?.[k]" name="check" />
+                    </button>
+                    <span class="leaf-label">{{ STMT_LABELS[k] }}</span>
+                    <span class="leaf-hint ellipsis">{{ STMT_HINTS[k] }}</span>
+                  </div>
+                </div>
+              </div>
+
+              <!-- 每个解法 -->
+              <div v-for="(s, si) in solutionsOf(p.id)" :key="s.id" class="leaf-row sol-row">
+                <span class="leaf-group-label">解法 {{ si + 1 }}</span>
+                <div class="leaf-list">
+                  <div class="sol-head-row">
+                    <button class="ck sm" :class="{ on: solAllOn(p.id, s.id), partial: solPartial(p.id, s.id) }" type="button" @click="toggleSol(p.id, s.id)">
+                      <Icon v-if="solAllOn(p.id, s.id)" name="check" /><Icon v-else-if="solPartial(p.id, s.id)" name="minus" />
+                    </button>
+                    <span class="sol-name ellipsis" :title="s.title">{{ cleanSolTitle(s.title) }}</span>
+                    <span class="badge b-gray sol-badge">{{ (s.codes || []).map((c) => c.lang === 'python' ? 'Python' : 'C++').join(' / ') || '未填代码' }}</span>
+                  </div>
+                  <div v-for="k in SOL_KEYS" :key="k" class="leaf">
+                    <button class="ck sm" :class="{ on: blocks[p.id]?.solutions?.[s.id]?.[k] }" type="button" @click="toggleSolLeaf(p.id, s.id, k)">
+                      <Icon v-if="blocks[p.id]?.solutions?.[s.id]?.[k]" name="check" />
+                    </button>
+                    <span class="leaf-label">{{ SOL_LABELS[k] }}</span>
+                    <span class="leaf-hint ellipsis">{{ SOL_HINTS[k] }}</span>
+                  </div>
+                </div>
+              </div>
+
+              <div v-if="!solutionsOf(p.id).length" class="no-sol">
+                <Icon name="info" :size="14" /> 这道题还没有题解，只会导出已勾选的题面内容
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="tree-foot">
+          <span><Icon name="file-text" :size="14" /> 共 {{ selectedProblems.length }} 道题 · {{ chosenCount }} 个内容块</span>
+          <span class="muted">内容改动后右侧预览会自动刷新</span>
+        </div>
+      </section>
+
+      <!-- 右：A4 预览 -->
+      <section class="card preview-card">
+        <div class="pv-head">
+          <div>
+            <div class="card-title">A4 讲义预览</div>
+            <div class="card-sub">{{ layout.lectureTitle }} · {{ pageCount ? `共 ${pageCount} 页` : '排版中…' }}</div>
+          </div>
+          <div class="row" style="gap: 8px">
+            <span class="pv-tip">按 A4 实际尺寸缩放预览，导出时自动适配分页</span>
+            <button class="btn btn-icon btn-ghost" type="button" title="刷新预览" @click="refreshPreview"><Icon name="refresh" :size="16" /></button>
+          </div>
+        </div>
+        <div class="pv-stage">
+          <iframe
+            :key="previewKey"
+            :src="previewUrl"
+            class="pv-frame"
+            title="A4 讲义预览"
+          ></iframe>
+          <div v-if="previewing" class="pv-loading">
+            <span class="spin"></span>
+            <span>正在排版分页…</span>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <!-- 弹窗 -->
+    <LayoutDialog v-model="showLayout" :layout="layout" @save="applyLayout" />
+
+    <Modal v-model="showPresetModal" title="保存为预设">
+      <div class="field">
+        <label>预设名称</label>
+        <input v-model="presetName" class="input" placeholder="如：CSP-J 学生版" @keyup.enter="confirmSavePreset" />
+        <span class="field-tip">预设会保存当前每道题的勾选情况与封面版式，仅保存在本机浏览器中，下次一键套用。</span>
+      </div>
+      <template #footer>
+        <button class="btn" type="button" @click="showPresetModal = false">取消</button>
+        <button class="btn btn-primary" type="button" @click="confirmSavePreset"><Icon name="save" :size="15" /> 保存预设</button>
+      </template>
+    </Modal>
+  </div>
+</template>
+
+<style scoped>
+.export-page { max-width: 1600px; padding-bottom: 40px; }
+.head-actions { gap: 9px; }
+.sel-pill { display: inline-flex; align-items: center; gap: 4px; height: 36px; padding: 0 13px; border-radius: 10px; background: #EEF2FB; color: var(--ink-2); font-size: 13px; font-weight: 600; white-space: nowrap; }
+.sel-pill b { color: var(--primary); font-size: 15px; margin: 0 1px; }
+
+/* 步骤条 */
+.steps { display: flex; align-items: center; gap: 14px; padding: 12px 18px; flex-wrap: wrap; margin-bottom: 18px; }
+.step { display: flex; align-items: center; gap: 10px; padding: 6px 8px; border-radius: 10px; cursor: default; }
+.step:first-child { cursor: pointer; }
+.step-n { width: 28px; height: 28px; border-radius: 50%; background: #EEF1F7; color: var(--ink-3); font-weight: 800; font-size: 13px; display: flex; align-items: center; justify-content: center; flex: none; }
+.step.on .step-n { background: var(--primary); color: #fff; box-shadow: 0 4px 10px rgba(61, 99, 245, .3); }
+.step.done .step-n { background: var(--green-bg); color: var(--green); }
+.step b { display: block; font-size: 13.5px; line-height: 1.3; }
+.step.on b { color: var(--primary); }
+.step span:not(.step-n) { display: block; font-size: 11.5px; color: var(--ink-3); white-space: nowrap; }
+.step-sep { color: #C5CEDF; flex: none; }
+.steps-meta { display: flex; align-items: center; gap: 16px; font-size: 12.5px; color: var(--ink-2); margin-left: auto; white-space: nowrap; }
+.steps-meta span { display: inline-flex; align-items: center; gap: 5px; }
+
+/* 两栏 */
+.export-layout { display: grid; grid-template-columns: minmax(420px, 0.88fr) minmax(0, 1.12fr); gap: 18px; align-items: start; }
+
+/* 左树 */
+.tree-card { display: flex; flex-direction: column; overflow: hidden; }
+.tree-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 16px 18px 10px; }
+.tree-tools { padding-top: 2px; white-space: nowrap; }
+.link-btn { border: 0; background: transparent; padding: 0; color: var(--primary); font-weight: 700; font-size: 12.5px; }
+.link-btn:hover { text-decoration: underline; }
+.tree-controls { display: flex; align-items: flex-end; gap: 10px; padding: 4px 18px 14px; border-bottom: 1px solid var(--line-2); }
+.layout-btn { height: 38px; flex: none; }
+.tree-body { padding: 10px 12px 8px; max-height: 640px; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; }
+
+.tree-prob { border: 1px solid var(--line); border-radius: 13px; background: #fff; overflow: hidden; transition: border-color .15s; }
+.tree-prob:hover { border-color: #CFDAF3; }
+.tp-head { display: flex; align-items: center; gap: 10px; padding: 10px 12px; background: #FAFBFE; }
+.tp-toggle { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; border: 0; background: transparent; padding: 0; text-align: left; }
+.tp-title { font-weight: 700; font-size: 13.5px; flex: 1; min-width: 0; }
+.tp-caret { color: var(--ink-3); flex: none; }
+.tp-body { padding: 8px 12px 10px 14px; border-top: 1px solid var(--line-2); display: flex; flex-direction: column; gap: 8px; }
+
+.leaf-row { display: flex; gap: 10px; align-items: flex-start; }
+.leaf-group-label { width: 44px; flex: none; font-size: 11px; font-weight: 800; color: var(--ink-3); letter-spacing: .5px; padding-top: 6px; }
+.leaf-list { flex: 1; min-width: 0; border-left: 2px solid #E6ECF7; padding-left: 12px; display: flex; flex-direction: column; gap: 2px; }
+.leaf { display: flex; align-items: center; gap: 8px; height: 30px; border-radius: 8px; padding: 0 6px; margin-left: -6px; }
+.leaf:hover { background: #F6F8FD; }
+.leaf .ck.sm, .ck.sm { width: 16px; height: 16px; border-radius: 5px; }
+.ck.sm .ic { width: 11px; height: 11px; }
+.leaf-label { font-size: 13px; font-weight: 600; color: var(--ink); white-space: nowrap; }
+.leaf-hint { font-size: 11.5px; color: var(--ink-3); margin-left: auto; padding-left: 8px; }
+
+.sol-row .leaf-group-label { color: var(--primary); }
+.sol-head-row { display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 6px; margin: 2px -6px 2px -6px; background: var(--primary-50); border-radius: 8px; }
+.sol-name { font-size: 12.5px; font-weight: 700; color: var(--primary); flex: 1; min-width: 0; }
+.sol-badge { height: 21px; font-size: 11px; padding: 0 7px; background: #fff; color: var(--ink-2); }
+.no-sol { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--ink-3); padding: 4px 0 2px 54px; }
+
+.tree-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 11px 18px; border-top: 1px solid var(--line-2); background: #FAFBFD; font-size: 12.5px; color: var(--ink-2); flex-wrap: wrap; }
+.tree-foot span:first-child { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; }
+
+/* 右预览 */
+.preview-card { position: sticky; top: 82px; display: flex; flex-direction: column; overflow: hidden; height: calc(100vh - 104px); min-height: 560px; }
+.pv-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 15px 18px 13px; border-bottom: 1px solid var(--line-2); }
+.pv-tip { font-size: 11.5px; color: var(--ink-3); white-space: nowrap; }
+.pv-stage { position: relative; flex: 1; min-height: 0; background: #E9EDF5; }
+.pv-frame { width: 100%; height: 100%; border: 0; display: block; }
+.pv-loading { position: absolute; inset: 0; background: rgba(233, 237, 245, .72); backdrop-filter: blur(2px); display: flex; align-items: center; justify-content: center; gap: 10px; font-weight: 600; color: var(--ink-2); font-size: 13.5px; }
+
+@media (max-width: 1180px) {
+  .export-layout { grid-template-columns: 1fr; }
+  .preview-card { position: static; height: 760px; }
+}
+@media (max-width: 720px) {
+  .steps-meta { margin-left: 0; }
+  .tree-body { max-height: none; }
+}
+</style>

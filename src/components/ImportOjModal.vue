@@ -1,0 +1,197 @@
+<script setup>
+import { ref, watch, computed } from 'vue'
+import Modal from './Modal.vue'
+import Icon from './Icon.vue'
+import { state } from '../lib/store'
+import { importProblemFromOj, importProblemFromPaste, pushRecentImport, testOjConnection } from '../lib/api'
+import { extractOjId } from '../lib/utils'
+
+const props = defineProps({ modelValue: { type: Boolean, default: false } })
+const emit = defineEmits(['update:modelValue', 'done'])
+
+const tab = ref('api')
+const rawIds = ref('')
+const running = ref(false)
+const results = ref([]) // { id, status: 'waiting'|'running'|'ok'|'error', message }
+
+const paste = ref({ ojId: '', title: '', content: '' })
+const pasteSaving = ref(false)
+
+const isDemo = computed(() => state.settings.demoMode)
+
+watch(() => props.modelValue, (open) => {
+  if (!open) return
+  tab.value = 'api'
+  results.value = []
+  running.value = false
+  const recent = state.problems.slice(0, 0) // noop
+  void recent
+})
+
+function fillDemo() {
+  rawIds.value = 'P1010\nP1005\nC2N02\nP1017\nP1014\nP1009'
+  results.value = []
+}
+
+function parseIds() {
+  const list = []
+  const seen = new Set()
+  for (const line of rawIds.value.split(/[\n,，;；\s]+/)) {
+    const id = extractOjId(line)
+    if (!id) continue
+    const key = id.toLowerCase()
+    if (seen.has(key)) continue
+    seen.add(key)
+    list.push(id)
+  }
+  return list
+}
+
+async function runImport() {
+  const ids = parseIds()
+  if (!ids.length) return
+  running.value = true
+  // 如果当前是真实模式且还没测过连接，先测一次，失败则提示
+  if (!isDemo.value && !state.connection.checked) {
+    const t = await testOjConnection()
+    if (!t.ok) {
+      results.value = ids.map((id) => ({ id, status: 'error', message: 'API 未连接：' + (t.message || '请到设置检查配置') }))
+      running.value = false
+      return
+    }
+  }
+  results.value = ids.map((id) => ({ id, status: 'waiting', message: '排队中' }))
+  let okCount = 0
+  for (const item of results.value) {
+    item.status = 'running'
+    item.message = '正在拉取题面…'
+    try {
+      const r = await importProblemFromOj(item.id)
+      item.status = 'ok'
+      item.message = (r.created ? '已导入' : '已更新题面快照') + ` · ${r.problem.title}`
+      okCount++
+      pushRecentImport({ ojId: item.id, title: r.problem.title, mode: isDemo.value ? 'demo' : 'api', status: 'ok' })
+      emit('done', r.problem)
+    } catch (e) {
+      item.status = 'error'
+      item.message = e.message || String(e)
+      pushRecentImport({ ojId: item.id, title: '', mode: isDemo.value ? 'demo' : 'api', status: 'error' })
+    }
+  }
+  running.value = false
+  if (okCount) emit('done', true)
+}
+
+async function savePaste() {
+  if (!paste.value.content.trim() && !paste.value.title.trim()) return
+  pasteSaving.value = true
+  try {
+    const r = await importProblemFromPaste({ ...paste.value })
+    pushRecentImport({ ojId: paste.value.ojId, title: r.problem.title, mode: 'paste', status: 'ok' })
+    emit('done', r.problem)
+    paste.value = { ojId: '', title: '', content: '' }
+  } finally {
+    pasteSaving.value = false
+  }
+}
+</script>
+
+<template>
+  <Modal :model-value="modelValue" title="从 XDFOJ 导入题目" wide @update:model-value="emit('update:modelValue', $event)">
+    <div class="seg import-seg">
+      <button :class="{ on: tab === 'api' }" @click="tab = 'api'"><Icon name="cloud" /> 通过 API 拉取</button>
+      <button :class="{ on: tab === 'paste' }" @click="tab = 'paste'"><Icon name="file-text" /> 粘贴题面兜底</button>
+    </div>
+
+    <template v-if="tab === 'api'">
+      <div class="mode-tip" :class="{ demo: isDemo }">
+        <Icon :name="isDemo ? 'info' : 'cloud'" :size="16" />
+        <div v-if="isDemo">
+          当前为<b>演示模式</b>：不请求真实 OJ，直接返回内置的示例题面（P1010、P1005、C2N02、P1017、P1014、P1009）。
+          配置好真实 API Token 后，在「设置」中关闭演示模式即可拉取线上题目。
+        </div>
+        <div v-else>
+          将通过本地服务代理请求 <span class="mono">{{ state.settings.apiBaseUrl }}{{ state.settings.problemPath }}</span>，
+          接口返回会按字段名自动归一化；如字段不匹配请在设置中调整接口配置。
+        </div>
+      </div>
+      <div class="field">
+        <div class="row-between">
+          <label>题目编号或链接（每行一个，支持粘贴整个题单）</label>
+          <button v-if="isDemo" type="button" class="btn btn-xs btn-soft" @click="fillDemo">填入演示题号</button>
+        </div>
+        <textarea v-model="rawIds" class="textarea mono" rows="4" placeholder="P1010&#10;P1005&#10;https://code.xdf.cn/oj/problem/C2N02"></textarea>
+      </div>
+      <div class="row">
+        <button class="btn btn-primary" type="button" :disabled="running || !rawIds.trim()" @click="runImport">
+          <span v-if="running" class="spin"></span><Icon v-else name="download" :size="15" /> {{ running ? '正在导入…' : '开始导入' }}
+        </button>
+        <span class="muted" style="font-size: 12.5px">已存在的题目（按题号匹配）只更新题面快照，不会覆盖已写好的题解。</span>
+      </div>
+
+      <div v-if="results.length" class="result-list">
+        <div v-for="r in results" :key="r.id" class="result-item" :class="r.status">
+          <span class="oj-chip">{{ r.id }}</span>
+          <span class="res-msg grow ellipsis" :title="r.message">{{ r.message }}</span>
+          <span class="res-ic">
+            <span v-if="r.status === 'running'" class="spin"></span>
+            <Icon v-else-if="r.status === 'ok'" name="check-circle" :size="17" />
+            <Icon v-else-if="r.status === 'error'" name="alert" :size="17" />
+            <Icon v-else name="clock" :size="16" />
+          </span>
+        </div>
+      </div>
+    </template>
+
+    <template v-else>
+      <div class="mode-tip">
+        <Icon name="info" :size="16" />
+        <div>当 API 暂时不可用时，可以直接从 XDFOJ 题目页复制题面文字或 HTML 粘贴到这里，先建题再写题解。</div>
+      </div>
+      <div class="form-row">
+        <div class="field" style="width: 150px">
+          <label>题号</label>
+          <input v-model="paste.ojId" class="input mono" placeholder="P1024" />
+        </div>
+        <div class="field grow">
+          <label>标题</label>
+          <input v-model="paste.title" class="input" placeholder="题目名称" />
+        </div>
+      </div>
+      <div class="field">
+        <label>题面内容（纯文本、Markdown 或富文本 HTML 均可）</label>
+        <textarea v-model="paste.content" class="textarea" rows="7" placeholder="把题目描述、输入输出、样例直接粘贴进来…"></textarea>
+      </div>
+      <div class="row">
+        <button class="btn btn-primary" type="button" :disabled="pasteSaving || (!paste.content.trim() && !paste.title.trim())" @click="savePaste">
+          <span v-if="pasteSaving" class="spin"></span><Icon v-else name="save" :size="15" /> 保存到题库
+        </button>
+      </div>
+    </template>
+  </Modal>
+</template>
+
+<style scoped>
+.import-seg { align-self: flex-start; }
+.mode-tip {
+  display: flex; gap: 9px; align-items: flex-start; padding: 11px 13px; border-radius: 11px;
+  background: var(--primary-50); color: #33478F; font-size: 12.5px; line-height: 1.6;
+}
+.mode-tip.demo { background: var(--orange-bg); color: #8A4B0F; }
+.mode-tip .ic { margin-top: 2px; flex: none; }
+.mode-tip b { font-weight: 800; }
+.result-list { display: flex; flex-direction: column; gap: 6px; max-height: 220px; overflow: auto; }
+.result-item {
+  display: flex; align-items: center; gap: 10px; padding: 9px 12px; border-radius: 10px;
+  background: #F7F9FD; border: 1px solid var(--line-2); font-size: 13px;
+}
+.result-item.ok { background: #F2FBF6; border-color: #CFEEDD; }
+.result-item.ok .res-ic { color: var(--green); }
+.result-item.error { background: #FFF6F5; border-color: #F8D7D3; }
+.result-item.error .res-ic { color: var(--red); }
+.result-item.error .res-msg { color: #9B2C24; }
+.result-item.waiting .res-ic { color: var(--ink-3); }
+.res-msg { color: var(--ink-2); }
+.res-ic { display: inline-flex; align-items: center; }
+.form-row { display: flex; gap: 12px; }
+</style>

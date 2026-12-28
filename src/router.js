@@ -1,0 +1,34 @@
+import { createRouter, createWebHistory } from 'vue-router'
+
+const ProblemsView = () => import('./views/ProblemsView.vue')
+const EditView = () => import('./views/EditView.vue')
+const ExportView = () => import('./views/ExportView.vue')
+const SettingsView = () => import('./views/SettingsView.vue')
+const PrintView = () => import('./views/PrintView.vue')
+
+const routes = [
+  { path: '/', redirect: '/problems' },
+  { path: '/problems', name: 'problems', component: ProblemsView, meta: { title: '题库' } },
+  { path: '/problems/:id/edit', name: 'edit', component: EditView, meta: { title: '题解编辑', nav: 'edit' } },
+  { path: '/export', name: 'export', component: ExportView, meta: { title: '导出中心' } },
+  { path: '/data', redirect: { path: '/settings', query: { tab: 'data' } } },
+  { path: '/settings', name: 'settings', component: SettingsView, meta: { title: '数据包与设置' } },
+  { path: '/print', name: 'print', component: PrintView, meta: { bare: true, title: 'PDF 排版' } },
+  { path: '/:pathMatch(.*)*', redirect: '/problems' }
+]
+
+const router = createRouter({
+  history: createWebHistory(),
+  routes,
+  scrollBehavior(to, from, savedPosition) {
+    if (savedPosition) return savedPosition
+    if (to.hash) return { el: to.hash, top: 90 }
+    return { top: 0 }
+  }
+})
+
+router.afterEach((to) => {
+  document.title = `${to.meta.title || '题解工坊'} · 题解工坊`
+})
+
+export default router

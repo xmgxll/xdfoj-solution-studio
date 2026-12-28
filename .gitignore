@@ -1,0 +1,12 @@
+node_modules
+dist
+.vite
+*.log
+.DS_Store
+Thumbs.db
+
+# 本地运行配置（含 XDFOJ API Token，绝不提交）
+server/data/config.json
+server/data/
+test-output/
+.qc/

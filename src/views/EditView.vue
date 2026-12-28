@@ -1,0 +1,584 @@
+<script setup>
+import { ref, reactive, computed, watch, onBeforeUnmount, nextTick } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import {
+  state, problemById, solutionsOf, addSolution, updateSolution, deleteSolution, duplicateSolution,
+  setSelected, toast
+} from '../lib/store'
+import { importProblemFromOj } from '../lib/api'
+import { renderMarkdown, langLabel, countChars } from '../lib/markdown'
+import {
+  fmtTime, pad2, diffBadgeClass, readLS, writeLS, uid, DIFFICULTIES
+} from '../lib/utils'
+import Icon from '../components/Icon.vue'
+import MarkdownEditor from '../components/MarkdownEditor.vue'
+import RichEditor from '../components/RichEditor.vue'
+import CodeEditor from '../components/CodeEditor.vue'
+import ProblemFormModal from '../components/ProblemFormModal.vue'
+import Modal from '../components/Modal.vue'
+
+const route = useRoute()
+const router = useRouter()
+
+const problem = computed(() => problemById(String(route.params.id)))
+const solutions = computed(() => (problem.value ? solutionsOf(problem.value.id) : []))
+const activeIdx = ref(0)
+const activeSolution = computed(() => solutions.value[activeIdx.value] || solutions.value[0] || null)
+
+const editorMode = ref(readLS('studio:editorMode', 'markdown'))
+const savedText = ref('已自动保存')
+const saving = ref(false)
+const resyncing = ref(false)
+const showEditInfo = ref(false)
+const showDeleteSol = ref(false)
+const solMenuOpen = ref(false)
+const tagInput = ref('')
+const tagEditOpen = ref(false)
+
+const form = reactive({
+  title: '', tags: [], ideaMd: '', timeComplexity: '', spaceComplexity: '',
+  codes: [], notes: '', includeNotesInPdf: false
+})
+
+let loadingForm = false
+let dirty = false
+let saveTimer = null
+let ensuredFor = ''
+
+function ensureSolution() {
+  if (!state.ready) return
+  const p = problem.value
+  if (!p) return
+  if (ensuredFor === p.id) return
+  ensuredFor = p.id
+  if (!solutionsOf(p.id).length) {
+    addSolution(p.id, { title: '解法 1' }).then(() => { activeIdx.value = 0 })
+  } else {
+    activeIdx.value = 0
+  }
+}
+
+watch(() => [state.ready, problem.value?.id], ensureSolution, { immediate: true })
+
+function setMode(m) {
+  if (editorMode.value === m) return
+  editorMode.value = m
+  writeLS('studio:editorMode', m)
+}
+
+function md(text) {
+  return renderMarkdown(text || '', { assetUrls: state.assetUrls })
+}
+
+/* ---------- 表单装载与自动保存 ---------- */
+
+function loadForm(sol) {
+  if (!sol) return
+  loadingForm = true
+  form.title = sol.title || ''
+  form.tags = [...(sol.tags || [])]
+  form.ideaMd = sol.ideaMd || ''
+  form.timeComplexity = sol.timeComplexity || ''
+  form.spaceComplexity = sol.spaceComplexity || ''
+  form.notes = sol.notes || ''
+  form.includeNotesInPdf = !!sol.includeNotesInPdf
+  const codes = sol.codes && sol.codes.length ? sol.codes : [{ id: uid('code'), lang: 'cpp', code: '' }]
+  form.codes = codes.map((c) => ({ id: c.id || uid('code'), lang: c.lang || 'cpp', code: c.code || '' }))
+  tagInput.value = ''
+  tagEditOpen.value = false
+  const stamp = sol.updatedAt || problem.value?.updatedAt
+  savedText.value = stamp ? `已自动保存 ${pad2(new Date(stamp).getHours())}:${pad2(new Date(stamp).getMinutes())}` : '尚未保存'
+  dirty = false
+  nextTick(() => { loadingForm = false })
+}
+
+watch(() => activeSolution.value?.id, (id) => {
+  if (id) loadForm(activeSolution.value)
+  else { loadingForm = true; form.title = ''; form.tags = []; form.ideaMd = ''; form.timeComplexity = ''; form.spaceComplexity = ''; form.notes = ''; form.includeNotesInPdf = false; form.codes = []; nextTick(() => { loadingForm = false }) }
+}, { immediate: true })
+
+watch(form, () => {
+  if (loadingForm) return
+  dirty = true
+  savedText.value = '正在保存…'
+  clearTimeout(saveTimer)
+  saveTimer = setTimeout(() => { persistNow() }, 650)
+}, { deep: true })
+
+async function persistNow() {
+  clearTimeout(saveTimer)
+  const sol = activeSolution.value
+  if (!sol) return
+  if (!dirty) return
+  saving.value = true
+  try {
+    const payload = {
+      title: (form.title || '').trim() || sol.title || '未命名解法',
+      tags: [...form.tags],
+      ideaMd: form.ideaMd,
+      timeComplexity: form.timeComplexity,
+      spaceComplexity: form.spaceComplexity,
+      codes: form.codes.map((c) => ({ id: c.id || uid('code'), lang: c.lang, code: c.code })),
+      notes: form.notes,
+      includeNotesInPdf: !!form.includeNotesInPdf
+    }
+    await updateSolution(sol.id, payload, { touch: true })
+    dirty = false
+    const d = new Date()
+    savedText.value = `已自动保存 ${pad2(d.getHours())}:${pad2(d.getMinutes())}`
+  } catch (e) {
+    toast('保存失败：' + (e.message || e), 'error')
+  } finally {
+    saving.value = false
+  }
+}
+
+async function manualSave() {
+  dirty = true
+  await persistNow()
+  toast('题解已保存')
+}
+
+/* ---------- 解法切换 / 增删 ---------- */
+
+async function switchSolution(i) {
+  if (i === activeIdx.value) return
+  await persistNow()
+  activeIdx.value = i
+  solMenuOpen.value = false
+}
+
+async function onAddSolution() {
+  if (!problem.value) return
+  await persistNow()
+  const sol = await addSolution(problem.value.id, { title: `解法 ${solutions.value.length + 1}` })
+  activeIdx.value = solutions.value.findIndex((s) => s.id === sol.id)
+  toast(`已添加「${sol.title}」`)
+}
+
+async function onDuplicateSolution() {
+  solMenuOpen.value = false
+  const sol = activeSolution.value
+  if (!sol) return
+  await persistNow()
+  const copy = await duplicateSolution(sol.id)
+  if (copy) activeIdx.value = solutions.value.findIndex((s) => s.id === copy.id)
+}
+
+function askDeleteSolution() {
+  solMenuOpen.value = false
+  showDeleteSol.value = true
+}
+async function confirmDeleteSolution() {
+  const sol = activeSolution.value
+  showDeleteSol.value = false
+  if (!sol) return
+  clearTimeout(saveTimer)
+  dirty = false
+  await deleteSolution(sol.id)
+  const rest = solutionsOf(problem.value.id)
+  if (!rest.length) {
+    const ns = await addSolution(problem.value.id, { title: '解法 1' })
+    activeIdx.value = 0
+    void ns
+  } else {
+    activeIdx.value = Math.min(activeIdx.value, rest.length - 1)
+  }
+  toast('解法已删除', 'info')
+}
+
+/* ---------- 标签 / 代码块 ---------- */
+
+function addTag() {
+  const t = tagInput.value.trim().replace(/[,，、]/g, '')
+  if (!t) return
+  if (!form.tags.includes(t)) form.tags.push(t)
+  tagInput.value = ''
+}
+function removeTag(i) { form.tags.splice(i, 1) }
+
+function addCode() {
+  form.codes.push({ id: uid('code'), lang: 'cpp', code: '' })
+}
+function removeCode(i) {
+  if (form.codes.length <= 1) { toast('至少保留一个代码块', 'info'); return }
+  form.codes.splice(i, 1)
+}
+async function copyCode(c) {
+  try {
+    await navigator.clipboard.writeText(c.code || '')
+    toast('代码已复制')
+  } catch {
+    toast('复制失败，请检查浏览器剪贴板权限', 'error')
+  }
+}
+
+/* ---------- 题面 / 导航 ---------- */
+
+async function resync() {
+  if (!problem.value?.ojId) { toast('该题没有题号，无法从 OJ 同步', 'error'); return }
+  resyncing.value = true
+  try {
+    await persistNow()
+    const r = await importProblemFromOj(problem.value.ojId)
+    toast(`已重新同步「${r.problem.title}」的题面快照`)
+  } catch (e) {
+    toast('同步失败：' + (e.message || e), 'error')
+  } finally {
+    resyncing.value = false
+  }
+}
+
+async function previewPdf() {
+  if (!problem.value) return
+  await persistNow()
+  setSelected([problem.value.id])
+  writeLS('studio:lastProblemId', problem.value.id)
+  router.push('/export')
+}
+
+function backToList() { router.push('/problems') }
+
+function onBeforeUnload() {
+  if (dirty) persistNow()
+}
+window.addEventListener('beforeunload', onBeforeUnload)
+
+onBeforeUnmount(() => {
+  window.removeEventListener('beforeunload', onBeforeUnload)
+  if (dirty) persistNow()
+})
+</script>
+
+<template>
+  <div v-if="!problem" class="page">
+    <div class="card empty" style="margin-top: 30px">
+      <div class="empty-ic"><Icon name="file-text" :size="26" /></div>
+      <h3>没有找到这道题目</h3>
+      <p>题目可能已被删除，或者链接不正确。</p>
+      <button class="btn btn-primary" type="button" @click="backToList"><Icon name="chevron-left" :size="15" /> 返回题库</button>
+    </div>
+  </div>
+
+  <div v-else class="page edit-page">
+    <!-- 顶部子栏 -->
+    <div class="subbar">
+      <div class="crumbs">
+        <button class="crumb-link" type="button" @click="backToList">题库</button>
+        <Icon name="chevron-right" :size="14" class="crumb-sep" />
+        <span class="crumb-cur ellipsis">{{ problem.ojId ? problem.ojId + ' · ' : '' }}{{ problem.title }}</span>
+      </div>
+      <div class="row sub-actions">
+        <span class="saved-tip">
+          <span v-if="saving" class="spin" style="width: 12px; height: 12px"></span>
+          <Icon v-else name="check-circle" :size="15" />
+          {{ savedText }}
+        </span>
+        <button class="btn" type="button" @click="previewPdf"><Icon name="eye" :size="16" /> 预览 PDF 效果</button>
+        <button class="btn btn-primary" type="button" :disabled="saving" @click="manualSave"><Icon name="save" :size="16" /> 保存题解</button>
+      </div>
+    </div>
+
+    <div class="edit-layout">
+      <!-- 左：题面快照 -->
+      <aside class="card stmt-card">
+        <div class="stmt-head">
+          <div class="row-between">
+            <div class="row wrap" style="gap: 8px">
+              <span v-if="problem.ojId" class="oj-chip">{{ problem.ojId }}</span>
+              <span class="badge" :class="diffBadgeClass(problem.difficulty)">{{ problem.difficulty || '未分级' }}</span>
+              <span class="badge b-gray">{{ problem.timeLimit }}</span>
+              <span class="badge b-gray">{{ problem.memoryLimit }}</span>
+              <span class="badge b-gray">满分 100</span>
+            </div>
+            <button class="btn btn-icon btn-ghost" type="button" title="编辑题目信息" @click="showEditInfo = true">
+              <Icon name="edit" :size="16" />
+            </button>
+          </div>
+          <h2 class="stmt-title">{{ problem.title }}</h2>
+          <div class="row wrap stmt-meta">
+            <a v-if="problem.ojUrl" class="stmt-link" :href="problem.ojUrl" target="_blank" rel="noopener">
+              在 XDFOJ 查看原题 <Icon name="external" :size="13" />
+            </a>
+            <span v-if="problem.listName" class="stmt-list"><Icon name="folder" :size="13" /> {{ problem.listName }}</span>
+            <span v-for="t in problem.tags" :key="t" class="chip static">{{ t }}</span>
+          </div>
+        </div>
+
+        <div class="stmt-body">
+          <section class="stmt-sec">
+            <h4>题目描述</h4>
+            <div v-if="problem.description" class="md-body" v-html="md(problem.description)"></div>
+            <p v-else class="muted">暂无题目描述，可点击右上角编辑题目信息补充，或从 OJ 重新同步。</p>
+          </section>
+          <section v-if="problem.inputDesc" class="stmt-sec">
+            <h4>输入描述</h4>
+            <div class="md-body" v-html="md(problem.inputDesc)"></div>
+          </section>
+          <section v-if="problem.outputDesc" class="stmt-sec">
+            <h4>输出描述</h4>
+            <div class="md-body" v-html="md(problem.outputDesc)"></div>
+          </section>
+          <section v-if="problem.samples?.length" class="stmt-sec">
+            <h4>样例</h4>
+            <div v-for="(s, i) in problem.samples" :key="i" class="sample-grid">
+              <div class="sample-box">
+                <div class="sample-cap">输入 #{{ i + 1 }}</div>
+                <pre>{{ s.input }}</pre>
+              </div>
+              <div class="sample-box">
+                <div class="sample-cap">输出 #{{ i + 1 }}</div>
+                <pre>{{ s.output }}</pre>
+              </div>
+            </div>
+          </section>
+          <section v-if="problem.hint" class="stmt-sec">
+            <h4>提示 / 数据范围</h4>
+            <div class="md-body" v-html="md(problem.hint)"></div>
+          </section>
+        </div>
+
+        <div class="stmt-foot">
+          <span class="muted"><Icon name="clock" :size="14" /> 题面快照 同步于 {{ fmtTime(problem.snapshotAt) }}</span>
+          <button class="btn btn-sm" type="button" :disabled="resyncing" @click="resync">
+            <span v-if="resyncing" class="spin"></span><Icon v-else name="refresh" :size="14" /> 重新同步
+          </button>
+        </div>
+      </aside>
+
+      <!-- 右：题解编辑 -->
+      <section class="sol-col">
+        <div class="card sol-card">
+          <!-- 解法 Tabs -->
+          <div class="sol-tabs">
+            <button v-for="(s, i) in solutions" :key="s.id" class="sol-tab" :class="{ on: i === activeIdx }" type="button" @click="switchSolution(i)">
+              <span class="sol-tab-idx">解法 {{ i + 1 }}</span>
+              <span class="sol-tab-title ellipsis">{{ (s.title || '').replace(/^(解法\s*\d+\s*[·:：\-]?\s*|做法[一二三四五六七八九十\d]*[·:：\-]?\s*)/, '') || '未命名' }}</span>
+            </button>
+            <button class="sol-add" type="button" @click="onAddSolution"><Icon name="plus" :size="15" /> 添加解法</button>
+          </div>
+
+          <div v-if="activeSolution" class="sol-body">
+            <!-- 标题 + 操作 -->
+            <div class="sol-head">
+              <input v-model="form.title" class="title-input grow" placeholder="给这个解法起个名字，如：解法 2 · 前缀和优化" />
+              <div class="menu-wrap">
+                <button class="btn btn-icon btn-ghost" type="button" aria-label="更多" @click="solMenuOpen = !solMenuOpen">
+                  <Icon name="more" :size="18" />
+                </button>
+                <div v-if="solMenuOpen" class="dropdown" @click="solMenuOpen = false">
+                  <button type="button" @click="onDuplicateSolution"><Icon name="copy" :size="15" /> 复制这个解法</button>
+                  <button type="button" class="danger" @click="askDeleteSolution"><Icon name="trash" :size="15" /> 删除这个解法</button>
+                </div>
+              </div>
+            </div>
+
+            <!-- 算法标签 -->
+            <div class="tag-row">
+              <span class="field-label" style="margin-right: 2px">算法标签</span>
+              <span v-for="(t, i) in form.tags" :key="t + i" class="algo-tag">
+                {{ t }}<button type="button" aria-label="移除标签" @click="removeTag(i)"><Icon name="x" :size="11" /></button>
+              </span>
+              <template v-if="tagEditOpen">
+                <input v-model="tagInput" class="tag-input" placeholder="标签名，回车添加" @keyup.enter="addTag" @blur="addTag(); tagEditOpen = false" />
+              </template>
+              <button v-else class="add-tag-btn" type="button" @click="tagEditOpen = true"><Icon name="plus" :size="13" /> 添加标签</button>
+            </div>
+
+            <!-- 思路编辑 -->
+            <div class="sec-row">
+              <div class="sec-title"><span class="sec-bar"></span> 解题思路</div>
+              <div class="sec-right">
+                <span class="muted char-count">{{ countChars(form.ideaMd) }} 字</span>
+                <div class="seg">
+                  <button type="button" :class="{ on: editorMode === 'markdown' }" @click="setMode('markdown')"><Icon name="hash" :size="14" /> Markdown</button>
+                  <button type="button" :class="{ on: editorMode === 'rich' }" @click="setMode('rich')"><Icon name="bold" :size="14" /> 富文本 (Word)</button>
+                </div>
+              </div>
+            </div>
+            <MarkdownEditor v-if="editorMode === 'markdown'" v-model="form.ideaMd" height="470px" />
+            <RichEditor v-else v-model="form.ideaMd" height="470px" />
+            <div class="editor-hint">
+              <span><Icon name="info" :size="13" /> 支持 <b>$...$</b> 行内公式与 <b>$$...$$</b> 块级公式（KaTeX 渲染），Markdown 与富文本可随时切换，内容互通。</span>
+            </div>
+
+            <!-- 复杂度 -->
+            <div class="cx-grid">
+              <div class="field">
+                <label><Icon name="clock" :size="13" /> 时间复杂度</label>
+                <input v-model="form.timeComplexity" class="input mono" placeholder="如：O(n log n)" />
+              </div>
+              <div class="field">
+                <label><Icon name="layers" :size="13" /> 空间复杂度</label>
+                <input v-model="form.spaceComplexity" class="input mono" placeholder="如：O(n)" />
+              </div>
+            </div>
+
+            <!-- 参考代码 -->
+            <div class="sec-row">
+              <div class="sec-title"><span class="sec-bar"></span> 参考代码</div>
+              <button class="btn btn-sm btn-soft" type="button" @click="addCode"><Icon name="plus" :size="14" /> 添加代码块</button>
+            </div>
+            <div v-for="(c, ci) in form.codes" :key="c.id" class="code-card">
+              <div class="code-head">
+                <div class="row" style="gap: 8px">
+                  <select v-model="c.lang" class="lang-select" aria-label="编程语言">
+                    <option value="cpp">C++ (C++17)</option>
+                    <option value="python">Python 3</option>
+                  </select>
+                  <span class="badge b-gray">{{ langLabel(c.lang) }}</span>
+                  <span class="muted code-size">{{ (c.code || '').split('\n').length }} 行</span>
+                </div>
+                <div class="row" style="gap: 4px">
+                  <button class="btn btn-xs btn-ghost code-btn" type="button" @click="copyCode(c)"><Icon name="copy" :size="13" /> 复制</button>
+                  <button v-if="form.codes.length > 1" class="btn btn-xs btn-ghost code-btn" type="button" @click="removeCode(ci)"><Icon name="trash" :size="13" /> 移除</button>
+                </div>
+              </div>
+              <CodeEditor v-model="c.code" :lang="c.lang" height="300px" />
+            </div>
+
+            <!-- 易错点 -->
+            <div class="notes-box">
+              <div class="notes-head">
+                <div class="notes-title"><Icon name="alert" :size="16" /> 易错点 / 老师备注</div>
+                <label class="notes-toggle">
+                  <span>随 PDF 导出</span>
+                  <button class="switch" :class="{ on: form.includeNotesInPdf }" type="button" role="switch" :aria-checked="form.includeNotesInPdf" @click="form.includeNotesInPdf = !form.includeNotesInPdf"></button>
+                </label>
+              </div>
+              <textarea v-model="form.notes" class="notes-input" rows="3" placeholder="写给学生看的提醒，例如：最高位进位不要漏、long long 别忘开…"></textarea>
+              <div class="notes-tip">开启「随 PDF 导出」后，这段备注会以黄色提示框出现在讲义中对应解法的末尾。</div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <ProblemFormModal v-model="showEditInfo" :problem="problem" />
+
+    <Modal v-model="showDeleteSol" title="删除解法">
+      <p style="margin: 0; line-height: 1.7">
+        确定删除 <b>{{ activeSolution?.title }}</b> 吗？该解法下的思路、代码和备注会一并删除，且不可恢复。
+      </p>
+      <template #footer>
+        <button class="btn" type="button" @click="showDeleteSol = false">取消</button>
+        <button class="btn btn-danger" type="button" @click="confirmDeleteSolution"><Icon name="trash" :size="15" /> 确认删除</button>
+      </template>
+    </Modal>
+  </div>
+</template>
+
+<style scoped>
+.edit-page { padding-top: 18px; padding-bottom: 50px; max-width: 1560px; }
+.subbar { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 16px; flex-wrap: wrap; }
+.crumbs { display: flex; align-items: center; gap: 7px; font-size: 13.5px; min-width: 0; }
+.crumb-link { border: 0; background: transparent; padding: 0; color: var(--ink-2); font-weight: 600; }
+.crumb-link:hover { color: var(--primary); }
+.crumb-sep { color: var(--ink-3); }
+.crumb-cur { font-weight: 700; color: var(--ink); max-width: 420px; }
+.sub-actions { gap: 10px; }
+.saved-tip { display: inline-flex; align-items: center; gap: 5px; font-size: 12.5px; color: var(--ink-2); margin-right: 6px; white-space: nowrap; }
+.saved-tip .ic { color: var(--green); }
+
+.edit-layout { display: grid; grid-template-columns: minmax(340px, 0.82fr) minmax(0, 1.18fr); gap: 20px; align-items: start; }
+
+/* 左侧题面 */
+.stmt-card { position: sticky; top: 82px; max-height: calc(100vh - 100px); display: flex; flex-direction: column; overflow: hidden; }
+.stmt-head { padding: 18px 20px 14px; border-bottom: 1px solid var(--line-2); }
+.stmt-title { margin: 12px 0 8px; font-size: 21px; font-weight: 800; letter-spacing: -.3px; line-height: 1.3; }
+.stmt-meta { gap: 8px; font-size: 12.5px; }
+.stmt-link { display: inline-flex; align-items: center; gap: 4px; color: var(--primary); font-weight: 600; }
+.stmt-link:hover { text-decoration: underline; }
+.stmt-list { display: inline-flex; align-items: center; gap: 4px; color: var(--ink-3); margin-right: 4px; }
+.stmt-body { padding: 6px 20px 16px; overflow-y: auto; flex: 1; }
+.stmt-sec { margin-top: 16px; }
+.stmt-sec h4 { margin: 0 0 6px; font-size: 13.5px; font-weight: 800; color: var(--ink); display: flex; align-items: center; gap: 6px; }
+.stmt-sec h4::before { content: ""; width: 3px; height: 13px; border-radius: 2px; background: var(--primary); }
+.stmt-sec .md-body { font-size: 13.5px; line-height: 1.75; }
+.stmt-sec .md-body :deep(p) { margin: .35em 0; }
+.sample-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 8px; }
+.sample-box { background: var(--dark); border-radius: 11px; overflow: hidden; }
+.sample-cap { font-size: 11px; font-weight: 700; color: #94A3B8; padding: 6px 11px; background: #0B1222; letter-spacing: .3px; }
+.sample-box pre { margin: 0; padding: 10px 11px; color: #E2E8F0; font-family: var(--mono); font-size: 12.5px; line-height: 1.6; white-space: pre-wrap; word-break: break-all; }
+.stmt-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 12px 20px; border-top: 1px solid var(--line-2); background: #FAFBFD; font-size: 12px; }
+.stmt-foot .muted { display: inline-flex; align-items: center; gap: 5px; }
+
+/* 右侧编辑 */
+.sol-col { min-width: 0; }
+.sol-card { overflow: visible; }
+.sol-tabs { display: flex; align-items: center; gap: 4px; padding: 10px 14px 0; border-bottom: 1px solid var(--line); overflow-x: auto; }
+.sol-tab {
+  position: relative; display: flex; flex-direction: column; align-items: flex-start; gap: 0;
+  padding: 9px 16px 11px; border: 0; background: transparent; border-radius: 11px 11px 0 0;
+  color: var(--ink-2); min-width: 120px; max-width: 230px; text-align: left; white-space: nowrap;
+}
+.sol-tab:hover { background: #F6F8FD; }
+.sol-tab.on { background: var(--primary-50); color: var(--primary); }
+.sol-tab.on::after { content: ""; position: absolute; left: 0; right: 0; bottom: -1px; height: 2px; background: var(--primary); }
+.sol-tab-idx { font-size: 10.5px; font-weight: 700; opacity: .65; letter-spacing: .4px; }
+.sol-tab-title { font-weight: 700; font-size: 13px; max-width: 190px; }
+.sol-add { display: inline-flex; align-items: center; gap: 5px; border: 0; background: transparent; color: var(--primary); font-weight: 600; font-size: 13px; padding: 8px 12px; border-radius: 9px; white-space: nowrap; margin-bottom: 6px; }
+.sol-add:hover { background: var(--primary-50); }
+.sol-body { padding: 18px 22px 24px; display: flex; flex-direction: column; gap: 14px; }
+.sol-head { display: flex; align-items: center; gap: 8px; }
+.title-input {
+  height: 42px; border: 1px solid transparent; border-radius: 10px; padding: 0 10px; margin-left: -10px;
+  font-size: 17px; font-weight: 800; color: var(--ink); background: transparent; outline: none; transition: all .15s;
+}
+.title-input:hover { background: #F7F9FD; }
+.title-input:focus { background: #fff; border-color: var(--primary); box-shadow: 0 0 0 3px rgba(61, 99, 245, .12); }
+.menu-wrap { position: relative; }
+.dropdown { position: absolute; right: 0; top: 38px; z-index: 30; min-width: 168px; padding: 6px; background: #fff; border: 1px solid var(--line); border-radius: 12px; box-shadow: var(--shadow-lg); display: flex; flex-direction: column; }
+.dropdown button { display: flex; align-items: center; gap: 8px; height: 34px; padding: 0 10px; border: 0; background: transparent; border-radius: 8px; font-size: 13px; font-weight: 600; color: var(--ink-2); text-align: left; }
+.dropdown button:hover { background: var(--primary-50); color: var(--primary); }
+.dropdown button.danger:hover { background: var(--red-bg); color: var(--red); }
+
+.tag-row { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
+.algo-tag { display: inline-flex; align-items: center; gap: 4px; height: 27px; padding: 0 6px 0 10px; border-radius: 8px; background: var(--primary-50); color: var(--primary); font-size: 12.5px; font-weight: 700; }
+.algo-tag button { border: 0; background: transparent; padding: 2px; border-radius: 5px; color: inherit; opacity: .6; display: inline-flex; }
+.algo-tag button:hover { opacity: 1; background: rgba(61, 99, 245, .12); }
+.add-tag-btn { display: inline-flex; align-items: center; gap: 3px; height: 27px; padding: 0 9px; border-radius: 8px; border: 1px dashed #C3CEE6; background: transparent; color: var(--ink-2); font-size: 12.5px; font-weight: 600; }
+.add-tag-btn:hover { border-color: var(--primary); color: var(--primary); }
+.tag-input { height: 27px; width: 130px; padding: 0 9px; border-radius: 8px; border: 1px solid var(--primary); outline: none; font-size: 12.5px; box-shadow: 0 0 0 3px rgba(61, 99, 245, .1); }
+
+.sec-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 4px; }
+.sec-title { display: flex; align-items: center; gap: 8px; font-weight: 800; font-size: 14px; }
+.sec-bar { width: 4px; height: 15px; border-radius: 2px; background: var(--primary); }
+.sec-right { display: flex; align-items: center; gap: 12px; }
+.char-count { font-size: 12px; }
+.editor-hint { font-size: 12px; color: var(--ink-3); display: flex; align-items: center; gap: 6px; margin-top: -4px; }
+.editor-hint .ic { flex: none; }
+.editor-hint b { color: var(--ink-2); font-family: var(--mono); font-weight: 600; }
+
+.cx-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-top: 4px; }
+.cx-grid label { display: inline-flex; align-items: center; gap: 5px; }
+
+.code-card { border-radius: 13px; overflow: hidden; background: #0F172A; border: 1px solid #1E293B; }
+.code-head { display: flex; align-items: center; justify-content: space-between; padding: 8px 12px; background: #0B1222; border-bottom: 1px solid #1E293B; }
+.lang-select { height: 28px; padding: 0 26px 0 10px; border-radius: 8px; border: 1px solid #2B3B57; background-color: #16223A; color: #E2E8F0; font-size: 12px; font-weight: 700; outline: none; appearance: none;
+  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='11' height='11' viewBox='0 0 24 24' fill='none' stroke='%2394A3B8' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'><polyline points='6 9 12 15 18 9'/></svg>"); background-repeat: no-repeat; background-position: right 8px center; }
+.code-head .badge.b-gray { background: rgba(148, 163, 184, .14); color: #94A3B8; }
+.code-size { font-size: 11.5px; color: #7C8BA1; }
+.code-btn { color: #CBD5E1; border-color: transparent; background: transparent; height: 27px; }
+.code-btn:hover { background: rgba(255, 255, 255, .1); color: #fff; border-color: transparent; }
+.code-card :deep(.code-editor) { border: 0; border-radius: 0; }
+
+.notes-box { border: 1px solid #F6DDB8; background: #FFFAF0; border-radius: 13px; padding: 12px 14px; display: flex; flex-direction: column; gap: 8px; }
+.notes-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.notes-title { display: inline-flex; align-items: center; gap: 6px; font-weight: 800; font-size: 13.5px; color: #8A4B0F; }
+.notes-toggle { display: inline-flex; align-items: center; gap: 8px; font-size: 12.5px; font-weight: 600; color: #8A4B0F; cursor: pointer; }
+.notes-input { width: 100%; border: 1px solid #F3DCBB; border-radius: 10px; background: #FFFDF8; padding: 9px 11px; resize: vertical; outline: none; font-size: 13.5px; line-height: 1.65; color: #4A3520; min-height: 68px; }
+.notes-input:focus { border-color: #E8B878; box-shadow: 0 0 0 3px rgba(224, 123, 26, .1); }
+.notes-input::placeholder { color: #B99A76; }
+.notes-tip { font-size: 11.5px; color: #A07A4E; line-height: 1.5; }
+
+@media (max-width: 1180px) {
+  .edit-layout { grid-template-columns: 1fr; }
+  .stmt-card { position: static; max-height: none; }
+  .stmt-body { max-height: 520px; }
+}
+@media (max-width: 640px) {
+  .cx-grid, .sample-grid { grid-template-columns: 1fr; }
+  .sol-body { padding: 14px; }
+}
+</style>
