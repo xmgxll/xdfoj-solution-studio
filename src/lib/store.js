@@ -5,9 +5,9 @@ import { seedData } from './seed'
 import { uid, nowISO, readLS, writeLS } from './utils'
 
 export const DEFAULT_SETTINGS = {
-  demoMode: true,
-  apiBaseUrl: 'https://code.xdf.cn/oj/api',
-  authType: 'bearer',
+  demoMode: false,
+  apiBaseUrl: 'https://code.xdf.cn/api/oj',
+  authType: 'none',
   token: '',
   tokenHeaderName: 'Authorization',
   tokenQueryName: 'token',

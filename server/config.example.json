@@ -1,7 +1,7 @@
 {
-  "demoMode": true,
-  "apiBaseUrl": "https://code.xdf.cn/oj/api",
-  "authType": "bearer",
+  "demoMode": false,
+  "apiBaseUrl": "https://code.xdf.cn/api/oj",
+  "authType": "none",
   "token": "",
   "tokenHeaderName": "Authorization",
   "tokenQueryName": "token",

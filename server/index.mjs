@@ -17,10 +17,14 @@ const CONFIG_FILE = path.join(DATA_DIR, 'config.json')
 const HOST = '127.0.0.1'
 const PORT = Number(process.env.PORT || 3789)
 
+// 真实接口约定（见 XDFOJ_API接口清单.md）：
+//   Base：https://code.xdf.cn/api/oj；响应 { status: 200, data, msg }；
+//   题面接口 GET /get-problem-detail?problemId=P1010 公开可读，无需 Token；
+//   如需登录态：请求头 Authorization: <token>（原始 token，不加 Bearer 前缀，对应 authType: 'header'）。
 const DEFAULT_CONFIG = {
-  demoMode: true,
-  apiBaseUrl: 'https://code.xdf.cn/oj/api',
-  authType: 'bearer', // bearer | header | query | none
+  demoMode: false,
+  apiBaseUrl: 'https://code.xdf.cn/api/oj',
+  authType: 'none', // none（公开接口）| header（Authorization: 原始 token）| bearer | query
   token: '',
   tokenHeaderName: 'Authorization',
   tokenQueryName: 'token',
@@ -166,7 +170,41 @@ function asTags(v) {
   return []
 }
 
+// 真实接口的样例是字符串：<input>...</input><output>...</output>（可重复多组）
+function decodeEntities(s) {
+  return String(s)
+    .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'").replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&')
+}
+function parseExamplesHtml(raw) {
+  if (typeof raw !== 'string' || !raw.trim()) return []
+  const out = []
+  const re = /<input>([\s\S]*?)<\/input>\s*<output>([\s\S]*?)<\/output>/gi
+  let m
+  while ((m = re.exec(raw))) {
+    out.push({
+      input: decodeEntities(m[1]).replace(/^\n+|\n+$/g, ''),
+      output: decodeEntities(m[2]).replace(/^\n+|\n+$/g, '')
+    })
+  }
+  return out
+}
+
+// 真实接口 difficulty 为数字（取自 XDFOJ 前端难度定义）：0 语法入门 / 1 CSP-J- / 2 CSP-J/CSP-S- / 3 CSP-J+/CSP-S / 4 CSP-S+/省选- / 5 省选/NOI / 6 NOI/NOI+/CTSC
+const DIFF_MAP = { 0: '语法入门', 1: 'CSP-J-', 2: 'CSP-J', 3: 'CSP-J+', 4: 'CSP-S', 5: '省选', 6: '省选' }
+function mapDifficulty(v) {
+  if (v === undefined || v === null || v === '') return ''
+  if (typeof v === 'object') return String(v.name || v.label || v.title || '')
+  const s = String(v).trim()
+  if (/^\d+$/.test(s)) return DIFF_MAP[s] || ''
+  return s
+}
+
 function asSamples(p) {
+  if (typeof p.examples === 'string' && p.examples.trim()) {
+    const parsed = parseExamplesHtml(p.examples)
+    if (parsed.length) return parsed
+  }
   let list = p.sampleList || p.samples || p.sample || p.problemSampleList || p.caseList || p.testCases
   if (p.sampleInput !== undefined || p.sampleOutput !== undefined) {
     list = [{ input: p.sampleInput, output: p.sampleOutput }]
@@ -189,8 +227,7 @@ function normLimit(v, unit) {
 
 function normalizeProblem(raw, fallbackId) {
   const p = pickPayload(raw)
-  let diff = field(p, 'difficultyName', 'difficultyLabel', 'difficulty')
-  if (diff && typeof diff === 'object') diff = diff.name || diff.label || diff.title || ''
+  const diff = mapDifficulty(field(p, 'difficultyName', 'difficultyLabel', 'difficulty'))
   const ojId = String(field(p, 'problemId', 'pid', 'problemCode', 'code', 'id') || fallbackId || '')
   const tags = asTags(p.tags || p.tagList || p.labels || p.tagNames || p.classification)
   return {
@@ -222,9 +259,16 @@ async function callRealProblem(cfg, ojId) {
     /* ignore */
   }
   if (!res.ok) {
-    throw new Error(`OJ 接口返回 HTTP ${res.status}${json?.message || json?.msg ? '：' + (json.message || json.msg) : ''}`)
+    const m = json?.msg || json?.message || ''
+    if (res.status === 401 || res.status === 403) {
+      throw new Error(`OJ 接口鉴权失败 HTTP ${res.status}${m ? '：' + m : ''}（题面接口公开可读，可把鉴权方式改为「无需鉴权」）`)
+    }
+    throw new Error(`OJ 接口返回 HTTP ${res.status}${m ? '：' + m : ''}`)
   }
   if (!json) throw new Error('OJ 接口返回的不是 JSON，请检查 API 地址与接口路径')
+  if (json.status !== undefined && Number(json.status) !== 200) {
+    throw new Error('OJ 接口返回错误：' + (json.msg || json.message || 'status ' + json.status))
+  }
   if (json.code !== undefined && json.code !== 0 && json.code !== 200 && json.success !== true && json.ok !== true) {
     if (json.success === false || json.code) {
       const msg = json.message || json.msg || json.error
@@ -232,10 +276,49 @@ async function callRealProblem(cfg, ojId) {
     }
   }
   const problem = normalizeProblem(json, ojId)
+  // 真实接口把标签放在 data.tags（与 data.problem 平级），单独补上
+  const dataNode = json && typeof json.data === 'object' && json.data ? json.data : null
+  if (dataNode && Array.isArray(dataNode.tags)) {
+    const names = asTags(dataNode.tags)
+    if (names.length) problem.tags = names
+  }
   if (!problem.title && !problem.description) {
     throw new Error('未从 OJ 返回内容中识别到题面字段，请核对接口文档后调整解析')
   }
   return problem
+}
+
+// 题目列表：GET /get-problem-list?currentPage&limit&keyword&difficulty&tagId
+// 返回 data.records[]: { pid（内部数字 id）, problemId（题号）, title, difficulty, tags[], ac, ... }
+async function callRealProblemList(cfg, { keyword = '', page = 1, limit = 10, difficulty = '', tagId = '' } = {}) {
+  const url = buildUrl(cfg, cfg.listPath || '/get-problem-list', {
+    currentPage: page, limit, keyword, difficulty, tagId
+  })
+  const res = await fetchWithTimeout(url, { headers: authHeaders(cfg) }, 12000)
+  const text = await res.text()
+  let json = null
+  try { json = JSON.parse(text) } catch { /* ignore */ }
+  if (!res.ok) throw new Error(`OJ 题目列表接口返回 HTTP ${res.status}${json?.msg ? '：' + json.msg : ''}`)
+  if (!json) throw new Error('OJ 题目列表接口返回的不是 JSON')
+  if (json.status !== undefined && Number(json.status) !== 200) {
+    throw new Error('OJ 题目列表接口返回错误：' + (json.msg || json.message || 'status ' + json.status))
+  }
+  const d = json.data || {}
+  const records = Array.isArray(d.records) ? d.records : (Array.isArray(d.list) ? d.list : (Array.isArray(d.rows) ? d.rows : []))
+  return {
+    total: Number(d.total ?? records.length),
+    current: Number(d.current ?? page),
+    pages: Math.max(1, Number(d.pages ?? 1)),
+    size: Number(d.size ?? limit),
+    records: records.map((r) => ({
+      problemId: String(r.problemId || r.pid || ''),
+      title: asText(r.title || r.name || ''),
+      difficulty: mapDifficulty(r.difficulty),
+      tags: asTags(r.tags),
+      ac: r.ac ?? null,
+      submitCount: (typeof r.total === 'number' ? r.total : null)
+    })).filter((r) => r.problemId)
+  }
 }
 
 /* ---------------- API routes ---------------- */
@@ -315,6 +398,37 @@ async function handleApi(req, res, url) {
       }
       const problem = await callRealProblem(cfg, ojId)
       return sendJson(res, 200, { ok: true, demo: false, problem })
+    } catch (err) {
+      return sendJson(res, 502, { ok: false, error: err.message || String(err) })
+    }
+  }
+
+  // 题目列表（供「浏览 OJ 题库」搜索选题）；真实接口 GET /get-problem-list
+  if (pathname === '/api/oj/list' && (req.method === 'GET' || req.method === 'POST')) {
+    const body = req.method === 'POST' ? await readBody(req) : {}
+    const pick = (k, d) => (body[k] !== undefined ? body[k] : (url.searchParams.get(k) ?? d))
+    const keyword = String(pick('keyword', '')).trim()
+    const page = Math.max(1, Number(pick('page', 1)) || 1)
+    const limit = Math.min(50, Math.max(1, Number(pick('limit', 10)) || 10))
+    try {
+      const cfg = await readConfig()
+      if (cfg.demoMode) {
+        const kw = keyword.toLowerCase()
+        const all = demoProblems
+          .filter((p) => !kw || p.ojId.toLowerCase().includes(kw) || String(p.title || '').toLowerCase().includes(kw))
+          .map((p) => ({ problemId: p.ojId, title: p.title, difficulty: p.difficulty || '', tags: p.tags || [], ac: null, submitCount: null }))
+        const start = (page - 1) * limit
+        return sendJson(res, 200, {
+          ok: true, demo: true, total: all.length, current: page, pages: Math.max(1, Math.ceil(all.length / limit)), size: limit,
+          records: all.slice(start, start + limit)
+        })
+      }
+      const data = await callRealProblemList(cfg, {
+        keyword, page, limit,
+        difficulty: String(pick('difficulty', '')),
+        tagId: String(pick('tagId', ''))
+      })
+      return sendJson(res, 200, { ok: true, demo: false, ...data })
     } catch (err) {
       return sendJson(res, 502, { ok: false, error: err.message || String(err) })
     }

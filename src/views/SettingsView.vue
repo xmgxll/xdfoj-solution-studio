@@ -140,9 +140,9 @@ async function backupAll() {
 /* ============ 右侧：XDFOJ API ============ */
 
 const form = reactive({
-  demoMode: true,
+  demoMode: false,
   apiBaseUrl: '',
-  authType: 'bearer',
+  authType: 'none',
   token: '',
   tokenHeaderName: 'Authorization',
   tokenQueryName: 'token',
@@ -430,7 +430,7 @@ onMounted(() => {
               <h2 class="card-title">XDFOJ API 连接</h2>
               <span class="badge" :class="connOk ? 'b-green' : 'b-orange'">{{ connOk ? '已连接' : '未连接' }}</span>
             </div>
-            <div class="card-sub">Token 只写入本机 <span class="mono">server/data/config.json</span>，由本地服务代理请求，不经过前端页面</div>
+            <div class="card-sub">Token（如需登录态）只写入本机 <span class="mono">server/data/config.json</span>，由本地服务代理请求，不经过前端页面；题面接口公开可读，默认无需 Token</div>
           </div>
         </div>
 
@@ -439,7 +439,7 @@ onMounted(() => {
           <div class="demo-row" :class="{ on: form.demoMode }">
             <div class="grow">
               <b><Icon name="zap" :size="14" /> 演示模式</b>
-              <span>开启后不请求真实 OJ，使用内置示例题面（P1010 / P1005 / C2N02 / P1017 / P1014 / P1009）演示完整导入流程；接入真实 API 后关闭即可。</span>
+              <span>默认关闭，直接请求真实 XDFOJ 题面接口（<span class="mono">/get-problem-detail</span>，公开可读）。开启后不联网，改用内置示例题面（P1010 / P1005 / C2N02 / P1017 / P1014 / P1009）演示流程。</span>
             </div>
             <button class="switch" :class="{ on: form.demoMode }" type="button" role="switch" :aria-checked="form.demoMode" @click="form.demoMode = !form.demoMode"></button>
           </div>
@@ -447,15 +447,15 @@ onMounted(() => {
           <div class="form-grid">
             <div class="field span2">
               <label>API 地址</label>
-              <input v-model="form.apiBaseUrl" class="input mono" placeholder="https://code.xdf.cn/oj/api" :disabled="form.demoMode" />
+              <input v-model="form.apiBaseUrl" class="input mono" placeholder="https://code.xdf.cn/api/oj" :disabled="form.demoMode" />
             </div>
             <div class="field">
               <label>鉴权方式</label>
               <select v-model="form.authType" class="select" :disabled="form.demoMode">
-                <option value="bearer">Bearer Token（推荐）</option>
-                <option value="header">自定义请求头</option>
+                <option value="none">无需鉴权（公开接口，推荐）</option>
+                <option value="header">Authorization 请求头（放原始 Token）</option>
+                <option value="bearer">Bearer Token</option>
                 <option value="query">URL 参数</option>
-                <option value="none">无需鉴权</option>
               </select>
             </div>
             <div class="field">

@@ -23,12 +23,15 @@ export async function loadServerSettings() {
     const data = await jsonFetch('/api/settings')
     state.settings = { ...state.settings, ...data }
     state.serverOnline = true
+    const noAuthNeeded = data.demoMode || data.authType === 'none' || !!data.token
     state.connection = {
-      ok: data.demoMode ? true : !!data.token,
+      ok: noAuthNeeded,
       checked: false,
       mode: data.demoMode ? 'demo' : 'real',
       latency: 0,
-      message: data.demoMode ? '演示模式 · 使用内置示例题面' : (data.token ? '已配置 Token，待测试' : '尚未配置 Token')
+      message: data.demoMode
+        ? '演示模式 · 使用内置示例题面'
+        : (data.token ? '已配置 Token，待测试' : (data.authType === 'none' ? '真实 OJ 接口已就绪（公开可读，无需 Token），待测试' : '尚未配置 Token'))
     }
     return data
   } catch (e) {
@@ -76,6 +79,39 @@ export async function fetchOjProblem(ojId) {
   const data = await jsonFetch('/api/oj/problem?id=' + encodeURIComponent(ojId))
   if (!data.ok) throw new Error(data.error || '拉取题目失败')
   return data
+}
+
+/** 搜索/浏览 OJ 题库列表（真实接口 /get-problem-list；演示模式返回内置题） */
+export async function fetchOjProblemList({ keyword = '', page = 1, limit = 10 } = {}) {
+  const qs = new URLSearchParams({ keyword: String(keyword || '').trim(), page: String(page), limit: String(limit) })
+  const data = await jsonFetch('/api/oj/list?' + qs.toString())
+  if (!data.ok) throw new Error(data.error || '获取题目列表失败')
+  return data
+}
+
+/**
+ * 同步本库全部带题号的题目：逐题按题号（ojId）重新拉取题面快照。
+ * 已存在的题目沿用本地 id，只更新题面字段，题解（solutions.problemId）保持不变。
+ */
+export async function syncAllProblemsFromOj(onProgress = null) {
+  const targets = state.problems.filter((p) => p.ojId)
+  const summary = { total: targets.length, updated: 0, created: 0, failed: [], solutionsKept: 0 }
+  for (let i = 0; i < targets.length; i++) {
+    const p = targets[i]
+    if (onProgress) onProgress({ index: i, total: targets.length, ojId: p.ojId })
+    try {
+      const before = state.solutions.filter((s) => s.problemId === p.id).length
+      const r = await importProblemFromOj(p.ojId)
+      if (r.created) summary.created++
+      else summary.updated++
+      const after = state.solutions.filter((s) => s.problemId === r.problem.id).length
+      summary.solutionsKept += Math.max(before, after)
+    } catch (e) {
+      summary.failed.push({ ojId: p.ojId, message: e.message || String(e) })
+    }
+  }
+  if (onProgress) onProgress({ index: targets.length, total: targets.length, ojId: '' })
+  return summary
 }
 
 export async function fetchTrainingList(trainingId) {

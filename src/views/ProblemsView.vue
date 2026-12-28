@@ -7,7 +7,7 @@ import {
 } from '../lib/store'
 import { DIFFICULTIES, DIFF_COLORS, diffBadgeClass, fmtTime, readLS, writeLS, downloadBlob, todayStamp, nowISO, pad2 } from '../lib/utils'
 import { exportPackage } from '../lib/package'
-import { getRecentImports } from '../lib/api'
+import { getRecentImports, syncAllProblemsFromOj, persistSettings } from '../lib/api'
 import Icon from '../components/Icon.vue'
 import ProblemFormModal from '../components/ProblemFormModal.vue'
 import ImportOjModal from '../components/ImportOjModal.vue'
@@ -32,6 +32,34 @@ const deleting = ref(null)
 const showListModal = ref(false)
 const listInput = ref('')
 const exportingPkg = ref(false)
+const syncing = ref(false)
+const syncProgress = ref({ index: 0, total: 0 })
+const ojCount = computed(() => state.problems.filter((p) => p.ojId).length)
+
+/** 按题号（ojId）重新拉取本库全部题目的题面快照；只更新题面字段，题解按题号保留 */
+async function syncAllStatements() {
+  if (syncing.value) return
+  const targets = state.problems.filter((p) => p.ojId)
+  if (!targets.length) { toast('题库里还没有带题号的题目，请先从 OJ 导入', 'error'); return }
+  syncing.value = true
+  syncProgress.value = { index: 0, total: targets.length }
+  try {
+    const r = await syncAllProblemsFromOj((p) => { syncProgress.value = { index: p.index, total: p.total } })
+    await persistSettings({ lastSyncAt: nowISO() })
+    state.connection = { ...state.connection, checked: true }
+    const done = r.updated + r.created
+    if (r.failed.length) {
+      toast(`已同步 ${done} 题，${r.failed.length} 题失败：${r.failed[0].ojId} ${r.failed[0].message}`, 'error')
+    } else {
+      toast(`已同步 ${done} 题题面（${state.settings.demoMode ? '演示模式' : '真实 OJ'}），${r.solutionsKept} 份题解已保留`)
+    }
+  } catch (e) {
+    toast('同步失败：' + (e.message || e), 'error')
+  } finally {
+    syncing.value = false
+    syncProgress.value = { index: 0, total: 0 }
+  }
+}
 
 /* ---------- 统计与筛选 ---------- */
 
@@ -270,9 +298,14 @@ const recentImports = computed(() => getRecentImports().slice(0, 3))
             </div>
           </div>
           <div class="sync-line">
-            {{ state.settings.lastSyncAt ? '上次同步 ' + fmtTime(state.settings.lastSyncAt) : '尚未同步，点击下方从 OJ 导入题目' }}
+            {{ state.settings.lastSyncAt ? '上次同步 ' + fmtTime(state.settings.lastSyncAt) : '尚未同步，可从 OJ 导入题目或同步已有题面' }}
           </div>
-          <button class="btn btn-sm btn-block" type="button" @click="showImport = true"><Icon name="refresh" :size="14" /> 从 OJ 导入</button>
+          <button class="btn btn-sm btn-block" type="button" @click="showImport = true"><Icon name="cloud" :size="14" /> 从 OJ 导入</button>
+          <button class="btn btn-sm btn-block btn-soft" type="button" :disabled="syncing || !ojCount" @click="syncAllStatements">
+            <span v-if="syncing" class="spin"></span><Icon v-else name="refresh" :size="14" />
+            {{ syncing ? `正在同步 ${syncProgress.index}/${syncProgress.total}…` : `同步全部题面（${ojCount}）` }}
+          </button>
+          <div v-if="ojCount" class="sync-hint">按题号重新拉取题面，只更新题面快照，已写好的题解保持绑定不丢失</div>
           <router-link to="/settings" class="sync-link">同步与 API 设置 <Icon name="arrow-right" :size="13" /></router-link>
         </div>
       </aside>
@@ -538,6 +571,7 @@ const recentImports = computed(() => getRecentImports().slice(0, 3))
 .sync-sub { font-size: 12px; color: var(--ink-2); display: flex; align-items: center; gap: 6px; margin-top: 1px; }
 .sync-sub .dot { width: 7px; height: 7px; }
 .sync-line { font-size: 12px; color: var(--ink-3); line-height: 1.5; }
+.sync-hint { font-size: 11.5px; color: var(--ink-3); line-height: 1.55; margin-top: -4px; }
 .sync-link { display: inline-flex; align-items: center; gap: 4px; font-size: 12.5px; font-weight: 600; color: var(--primary); }
 
 /* 主区 */
