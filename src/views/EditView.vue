@@ -14,7 +14,6 @@ import Icon from '../components/Icon.vue'
 import MarkdownEditor from '../components/MarkdownEditor.vue'
 import RichEditor from '../components/RichEditor.vue'
 import CodeEditor from '../components/CodeEditor.vue'
-import ProblemFormModal from '../components/ProblemFormModal.vue'
 import Modal from '../components/Modal.vue'
 
 const route = useRoute()
@@ -52,7 +51,6 @@ const editorMode = ref(readLS('studio:editorMode', 'markdown'))
 const savedText = ref('已自动保存')
 const saving = ref(false)
 const resyncing = ref(false)
-const showEditInfo = ref(false)
 const showDeleteSol = ref(false)
 const solMenuOpen = ref(false)
 const tagInput = ref('')
@@ -379,17 +377,12 @@ onBeforeUnmount(() => {
       <!-- 左：题面（实时取自 XDFOJ，不落库） -->
       <aside class="card stmt-card">
         <div class="stmt-head">
-          <div class="row-between">
-            <div class="row wrap" style="gap: 8px">
-              <span v-if="problem.ojId" class="oj-chip">{{ problem.ojId }}</span>
-              <span v-if="stmt?.difficulty" class="badge" :class="diffBadgeClass(stmt.difficulty)">{{ stmt.difficulty }}</span>
-              <span v-if="stmt?.timeLimit" class="badge b-gray">{{ stmt.timeLimit }}</span>
-              <span v-if="stmt?.memoryLimit" class="badge b-gray">{{ stmt.memoryLimit }}</span>
-              <span v-if="stmtEntry?.loading" class="badge b-blue"><span class="spin" style="width: 10px; height: 10px"></span> 获取中</span>
-            </div>
-            <button class="btn btn-icon btn-ghost" type="button" title="编辑题目信息（题号）" @click="showEditInfo = true">
-              <Icon name="edit" :size="16" />
-            </button>
+          <div class="row wrap stmt-badges">
+            <span v-if="problem.ojId" class="oj-chip">{{ problem.ojId }}</span>
+            <span v-if="stmt?.difficulty" class="badge" :class="diffBadgeClass(stmt.difficulty)">{{ stmt.difficulty }}</span>
+            <span v-if="stmt?.timeLimit" class="badge b-gray">{{ stmt.timeLimit }}</span>
+            <span v-if="stmt?.memoryLimit" class="badge b-gray">{{ stmt.memoryLimit }}</span>
+            <span v-if="stmtEntry?.loading" class="badge b-blue"><span class="spin" style="width: 10px; height: 10px"></span> 获取中</span>
           </div>
           <h2 class="stmt-title" :class="{ loading: !stmt && (stmtEntry?.loading || !stmtEntry), failed: !stmt && stmtEntry?.error }">{{ stmtTitle }}</h2>
           <div class="row wrap stmt-meta">
@@ -412,7 +405,7 @@ onBeforeUnmount(() => {
             <Icon name="alert" :size="22" />
             <b>{{ problem.ojId ? '题面获取失败' : '该题尚未登记题号' }}</b>
             <p v-if="problem.ojId">{{ stmtEntry?.error || 'OJ 没有返回题面数据' }}</p>
-            <p v-else class="muted">点击右上角编辑题目信息，填写 XDFOJ 题号后即可实时获取题面。</p>
+            <p v-else class="muted">题号由 XDFOJ 自动同步获取，请稍后重试刷新题面。</p>
             <button v-if="problem.ojId" class="btn btn-sm" type="button" :disabled="resyncing" @click="resync">
               <span v-if="resyncing" class="spin"></span><Icon v-else name="refresh" :size="14" /> 重试
             </button>
@@ -590,8 +583,6 @@ onBeforeUnmount(() => {
       </section>
     </div>
 
-    <ProblemFormModal v-model="showEditInfo" :problem="problem" />
-
     <Modal v-model="showDeleteSol" title="删除解法">
       <p style="margin: 0; line-height: 1.7">
         确定删除 <b>{{ activeSolution?.title }}</b> 吗？该解法下的思路、代码和备注会一并删除，且不可恢复。<br />
@@ -624,6 +615,7 @@ onBeforeUnmount(() => {
 /* 左侧题面 */
 .stmt-card { position: sticky; top: 82px; max-height: calc(100vh - 100px); display: flex; flex-direction: column; overflow: hidden; }
 .stmt-head { padding: 18px 20px 14px; border-bottom: 1px solid var(--line-2); }
+.stmt-badges { gap: 8px; }
 .stmt-title { margin: 12px 0 8px; font-size: 21px; font-weight: 800; letter-spacing: -.3px; line-height: 1.3; }
 .stmt-title.loading { color: var(--ink-3); font-weight: 700; }
 .stmt-title.failed { color: #B42318; font-weight: 700; }

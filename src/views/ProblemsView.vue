@@ -1,6 +1,6 @@
 <script setup>
-import { ref, reactive, computed, watch, onMounted, onBeforeUnmount } from 'vue'
-import { useRouter, useRoute } from 'vue-router'
+import { ref, reactive, computed, watch, onBeforeUnmount } from 'vue'
+import { useRouter } from 'vue-router'
 import {
   state, solutionsByProblem, toggleSelected, setSelected, clearSelection, isSelected,
   toast, statementEntryOf, statementOf, catalogOf, reloadState
@@ -9,11 +9,8 @@ import { DIFFICULTIES, DIFF_COLORS, diffBadgeClass, fmtTime, readLS, writeLS, do
 import { exportPackage } from '../lib/package'
 import { ensureCatalog, syncCatalog, getCatalogStatus } from '../lib/api'
 import Icon from '../components/Icon.vue'
-import ProblemFormModal from '../components/ProblemFormModal.vue'
-import ImportOjModal from '../components/ImportOjModal.vue'
 
 const router = useRouter()
-const route = useRoute()
 
 const view = ref('all')
 const diff = ref('')
@@ -27,10 +24,6 @@ const pageSize = ref(Number(readLS('studio:pageSize', 20)) || 20)
 watch(page, (v) => writeLS('studio:page', v))
 watch(pageSize, (v) => writeLS('studio:pageSize', v))
 
-const showForm = ref(false)
-const editingProblem = ref(null)
-const showImport = ref(false)
-const openMenuId = ref(null)
 const exportingPkg = ref(false)
 
 /* ---------- 自动同步 XDFOJ 全部题目（服务端多页拉取 → 本地硬盘数据库登记题号） ---------- */
@@ -258,20 +251,6 @@ function openEdit(p) {
   router.push(`/problems/${p.id}/edit`)
 }
 
-function openAdd() {
-  editingProblem.value = null
-  showForm.value = true
-}
-function openForm(p) {
-  openMenuId.value = null
-  editingProblem.value = p
-  showForm.value = true
-}
-
-function onFormSaved() {
-  editingProblem.value = null
-}
-
 function goExport() {
   router.push('/export')
 }
@@ -293,14 +272,7 @@ async function exportSelectedPackage() {
   }
 }
 
-function closeMenu() { openMenuId.value = null }
-
-onMounted(() => {
-  document.addEventListener('click', closeMenu)
-  if (route.query.open === 'import') showImport.value = true
-})
 onBeforeUnmount(() => {
-  document.removeEventListener('click', closeMenu)
   clearTimeout(pollTimer)
 })
 </script>
@@ -310,12 +282,7 @@ onBeforeUnmount(() => {
     <div class="page-head">
       <div>
         <h1 class="page-title">题库</h1>
-        <p class="page-sub">管理 XDFOJ 题目与题解 · 共 {{ stats.total }} 道题，{{ stats.solTotal }} 个解法 · 题目自动同步自 XDFOJ（只登记题号与目录信息），题面实时获取不落库</p>
-      </div>
-      <div class="row wrap head-actions">
-        <button class="btn" type="button" @click="router.push('/settings?tab=data')"><Icon name="upload" :size="16" /> 导入数据包</button>
-        <button class="btn" type="button" @click="showImport = true"><Icon name="cloud" :size="16" /> 从 OJ 导入</button>
-        <button class="btn btn-primary" type="button" @click="openAdd"><Icon name="plus" :size="16" /> 手动添加</button>
+        <p class="page-sub">题目与题号自动同步自 XDFOJ · 共 {{ stats.total }} 道题，{{ stats.solTotal }} 个解法 · 题面实时获取不落库</p>
       </div>
     </div>
 
@@ -381,8 +348,7 @@ onBeforeUnmount(() => {
               <template v-else>正在连接 OJ 获取题目列表…</template>
             </div>
           </div>
-          <button class="btn btn-sm btn-block" type="button" @click="showImport = true"><Icon name="cloud" :size="14" /> 从 OJ 导入</button>
-          <button class="btn btn-sm btn-block btn-soft" type="button" :disabled="syncing || !state.serverOnline" @click="syncCatalogNow({ auto: false })">
+          <button class="btn btn-sm btn-block btn-soft sync-now-btn" type="button" :disabled="syncing || !state.serverOnline" @click="syncCatalogNow({ auto: false })">
             <span v-if="syncing" class="spin"></span><Icon v-else name="refresh" :size="14" />
             {{ syncing ? `正在同步 ${syncProgress.page}/${syncProgress.totalPages || '…'} 页…` : '同步全部 OJ 题目' }}
           </button>
@@ -460,11 +426,11 @@ onBeforeUnmount(() => {
                     </button>
                   </th>
                   <th>题目</th>
-                  <th style="width: 110px">难度</th>
-                  <th style="width: 220px">知识点</th>
-                  <th style="width: 96px">解法数</th>
-                  <th style="width: 126px">更新时间</th>
-                  <th style="width: 168px">操作</th>
+                  <th style="width: 96px">难度</th>
+                  <th style="width: 210px">知识点</th>
+                  <th style="width: 92px">解法数</th>
+                  <th style="width: 112px">更新时间</th>
+                  <th style="width: 104px">操作</th>
                 </tr>
               </thead>
               <tbody>
@@ -501,20 +467,9 @@ onBeforeUnmount(() => {
                   </td>
                   <td class="time-cell">{{ p.updatedAt ? fmtTime(p.updatedAt) : '—' }}</td>
                   <td @click.stop>
-                    <div class="row action-cell">
-                      <button class="btn btn-sm btn-soft" type="button" @click="openEdit(p)">
-                        {{ (solutionsByProblem.get(p.id) || []).length ? '编辑' : '写题解' }}<Icon v-if="!(solutionsByProblem.get(p.id) || []).length" name="arrow-right" :size="13" />
-                      </button>
-                      <div class="menu-wrap">
-                        <button class="btn btn-icon btn-ghost" type="button" aria-label="更多操作" @click.stop="openMenuId = openMenuId === p.id ? null : p.id">
-                          <Icon name="more" :size="17" />
-                        </button>
-                        <div v-if="openMenuId === p.id" class="dropdown" @click.stop>
-                          <button type="button" @click="openForm(p)"><Icon name="edit" :size="15" /> 编辑题目信息</button>
-                          <button type="button" @click="openEdit(p)"><Icon name="file-text" :size="15" /> 打开题解编辑</button>
-                        </div>
-                      </div>
-                    </div>
+                    <button class="btn btn-sm btn-soft action-btn" type="button" @click="openEdit(p)">
+                      {{ (solutionsByProblem.get(p.id) || []).length ? '编辑题解' : '写题解' }}<Icon v-if="!(solutionsByProblem.get(p.id) || []).length" name="arrow-right" :size="13" />
+                    </button>
                   </td>
                 </tr>
               </tbody>
@@ -544,8 +499,9 @@ onBeforeUnmount(() => {
                 <span class="muted">{{ p.updatedAt ? fmtTime(p.updatedAt) + ' 更新' : '尚未编辑' }}</span>
               </div>
               <div class="row pc-actions" @click.stop>
-                <button class="btn btn-sm btn-soft grow" type="button" @click="openEdit(p)"><Icon name="edit" :size="14" /> 写题解</button>
-                <button class="btn btn-sm" type="button" @click="openForm(p)">编辑信息</button>
+                <button class="btn btn-sm btn-soft grow" type="button" @click="openEdit(p)">
+                  {{ (solutionsByProblem.get(p.id) || []).length ? '编辑题解' : '写题解' }}<Icon v-if="!(solutionsByProblem.get(p.id) || []).length" name="arrow-right" :size="13" />
+                </button>
               </div>
             </div>
           </div>
@@ -558,10 +514,9 @@ onBeforeUnmount(() => {
             <h3 v-else>题库还是空的</h3>
             <p v-if="state.problems.length">换个关键词，或者 <button class="link reset-inline" type="button" @click="resetFilters">重置筛选条件</button></p>
             <p v-else-if="syncing">首次同步需要拉取全部题目列表，请稍候片刻</p>
-            <p v-else>点击左侧「同步全部 OJ 题目」从 XDFOJ 拉取全部题目，或手动添加一道题开始编写题解</p>
+            <p v-else>点击左侧「同步全部 OJ 题目」从 XDFOJ 拉取全部题目，即可开始编写题解</p>
             <div v-if="!state.problems.length && !syncing" class="row" style="justify-content: center; margin-top: 14px">
               <button class="btn btn-primary" type="button" :disabled="!state.serverOnline" @click="syncCatalogNow({ auto: false })"><Icon name="refresh" :size="16" /> 同步全部 OJ 题目</button>
-              <button class="btn" type="button" @click="openAdd"><Icon name="plus" :size="16" /> 手动添加</button>
             </div>
           </div>
 
@@ -595,16 +550,11 @@ onBeforeUnmount(() => {
         <button class="fb-btn ghost" type="button" @click="clearSelection"><Icon name="x" :size="15" /> 清除选择</button>
       </div>
     </transition>
-
-    <!-- 弹窗 -->
-    <ProblemFormModal v-model="showForm" :problem="editingProblem" @saved="onFormSaved" />
-    <ImportOjModal v-model="showImport" @done="() => {}" />
   </div>
 </template>
 
 <style scoped>
 .problems-page.has-bar { padding-bottom: 110px; }
-.head-actions .btn { height: 40px; }
 .layout { display: grid; grid-template-columns: 252px minmax(0, 1fr); gap: 20px; align-items: start; }
 
 /* 侧栏 */
@@ -631,6 +581,7 @@ onBeforeUnmount(() => {
 .reset-btn { margin-top: 14px; }
 .sync-card { padding: 16px; display: flex; flex-direction: column; gap: 10px; }
 .sync-ic { width: 34px; height: 34px; border-radius: 10px; background: var(--primary-50); color: var(--primary); display: flex; align-items: center; justify-content: center; flex: none; }
+.sync-now-btn { height: 36px; font-weight: 700; margin-top: 2px; }
 .sync-title { font-weight: 800; font-size: 13.5px; }
 .sync-sub { font-size: 12px; color: var(--ink-2); display: flex; align-items: center; gap: 6px; margin-top: 1px; }
 .sync-sub .dot { width: 7px; height: 7px; }
@@ -660,10 +611,13 @@ onBeforeUnmount(() => {
 .sort-select { width: 124px; height: 34px; font-size: 13px; }
 .view-seg button { padding: 0 9px; height: 28px; }
 .table-wrap { overflow-x: auto; border-radius: 0; }
+.table-card .tbl th:first-child, .table-card .tbl td:first-child { padding-left: 18px; }
+.table-card .tbl th:last-child, .table-card .tbl td:last-child { padding-right: 18px; }
+.table-card .tbl td { padding-top: 13px; padding-bottom: 13px; }
 .tbl td { cursor: default; }
 .tbl tbody tr { cursor: pointer; }
 
-.prob-cell { display: flex; align-items: center; gap: 10px; min-width: 190px; }
+.prob-cell { display: flex; align-items: center; gap: 10px; min-width: 210px; }
 .prob-text { min-width: 0; }
 .prob-title { font-weight: 700; font-size: 14px; color: var(--ink); display: block; line-height: 1.35; }
 .prob-title:hover { color: var(--primary); }
@@ -678,20 +632,7 @@ onBeforeUnmount(() => {
 }
 .sol-pill.zero { background: #F4F6FA; color: var(--ink-3); }
 .time-cell { font-size: 12.5px; color: var(--ink-2); white-space: nowrap; font-variant-numeric: tabular-nums; }
-.action-cell { gap: 4px; }
-.action-cell .btn-sm { height: 31px; padding: 0 11px; }
-.menu-wrap { position: relative; }
-.dropdown {
-  position: absolute; right: 0; top: 38px; z-index: 30; min-width: 176px; padding: 6px;
-  background: #fff; border: 1px solid var(--line); border-radius: 12px; box-shadow: var(--shadow-lg);
-  display: flex; flex-direction: column;
-}
-.dropdown button {
-  display: flex; align-items: center; gap: 8px; height: 34px; padding: 0 10px; border: 0; background: transparent;
-  border-radius: 8px; font-size: 13px; font-weight: 600; color: var(--ink-2); text-align: left;
-}
-.dropdown button:hover { background: var(--primary-50); color: var(--primary); }
-.dropdown button.danger:hover { background: var(--red-bg); color: var(--red); }
+.action-btn { height: 31px; padding: 0 12px; white-space: nowrap; gap: 4px; }
 
 /* 分页 */
 .pager {
