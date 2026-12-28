@@ -427,7 +427,6 @@ onMounted(async () => {
           </div>
           <h3 id="logout-title">退出登录？</h3>
           <p>退出后无法使用题库、团队与接口，需重新读取教师登录态。</p>
-          <p class="logout-sub">本机题库与题解不受影响。</p>
           <div class="logout-actions">
             <button class="logout-cancel" type="button" :disabled="logoutBusy" @click="showLogout = false">取消</button>
             <button class="logout-danger" type="button" :disabled="logoutBusy" @click="confirmLogout">{{ logoutBusy ? '正在退出…' : '退出登录' }}</button>
@@ -551,12 +550,11 @@ onMounted(async () => {
 
 /* ============ 退出登录确认 ============ */
 .logout-mask { position: fixed; inset: 0; z-index: 1200; background: rgba(15, 23, 42, .45); display: flex; align-items: center; justify-content: center; padding: 24px; }
-.logout-dialog { width: 432px; max-width: 100%; background: #fff; border-radius: 16px; padding: 24px 24px 20px; box-shadow: 0 12px 32px rgba(15, 23, 42, .18); }
+.logout-dialog { width: 420px; max-width: 100%; background: #fff; border-radius: 16px; padding: 24px 24px 20px; box-shadow: 0 12px 32px rgba(15, 23, 42, .18); }
 .logout-ic { width: 44px; height: 44px; border-radius: 13px; background: var(--red-bg); color: #D8453B; display: flex; align-items: center; justify-content: center; margin-bottom: 16px; }
 .logout-dialog h3 { margin: 0 0 8px; font-size: 19px; font-weight: 800; letter-spacing: -.1px; color: var(--ink); }
 .logout-dialog p { margin: 0; font-size: 13.5px; line-height: 1.75; color: var(--ink-2); }
-.logout-dialog .logout-sub { margin-top: 5px; font-size: 12.5px; color: var(--ink-3); }
-.logout-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 22px; }
+.logout-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 20px; }
 .logout-actions button { height: 40px; padding: 0 18px; border-radius: 10px; font-size: 13.5px; font-weight: 700; cursor: pointer; }
 .logout-actions button:disabled { opacity: .6; cursor: not-allowed; }
 .logout-cancel { border: 1px solid var(--line); background: #fff; color: var(--ink); }
