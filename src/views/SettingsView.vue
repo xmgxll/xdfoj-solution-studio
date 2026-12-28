@@ -27,20 +27,12 @@ const exportTargets = computed(() => {
   return arr.filter(withSolutions)
 })
 const problemsWithSolutions = computed(() => state.problems.filter(withSolutions).length)
-const exportSolCount = computed(() => exportTargets.value.reduce((n, p) => n + solutionsOf(p.id).length, 0))
 const filename = computed(() => `题解包-${todayStamp()}.zip`)
-const previewFiles = computed(() => {
-  const arr = ['manifest.json']
-  exportTargets.value.slice(0, 3).forEach((p) => arr.push(`problems/${p.ojId || p.id}.json`))
-  if (exportTargets.value.length > 3) arr.push(`problems/… 共 ${exportTargets.value.length} 个题目文件`)
-  if (include.assets) arr.push('assets/')
-  return arr
-})
 
 async function doExport() {
   if (exporting.value) return
-  if (scope.value === 'selected' && !state.selectedIds.length) { toast('还没有在题库中勾选题目', 'error'); return }
-  if (!exportTargets.value.length) { toast('所选范围内没有带题解的题目', 'error'); return }
+  if (scope.value === 'selected' && !state.selectedIds.length) { toast('还没在题库勾选题目', 'error'); return }
+  if (!exportTargets.value.length) { toast('所选范围没有带题解的题目', 'error'); return }
   exporting.value = true
   try {
     const { blob, filename: fname, manifest } = await exportPackage({
@@ -130,7 +122,7 @@ async function backupAll() {
     })
     downloadBlob(blob, `题解工坊-完整备份-${todayStamp()}.zip`)
     lastExport.value = readLS('studio:lastPackageExport', null)
-    toast(`完整备份已导出：${fname}`)
+    toast(`已导出完整备份 ${fname}`)
   } catch (e) {
     toast('备份失败：' + (e.message || e), 'error')
   }
@@ -162,10 +154,10 @@ watch(() => state.settings, (s) => {
 }, { deep: true, immediate: true })
 
 const conn = computed(() => state.connection)
-const connOk = computed(() => state.serverOnline && state.connection.ok)
+const connOk = computed(() => state.serverOnline && state.connection.checked && state.connection.ok)
 const connTitle = computed(() => {
   if (!state.serverOnline) return '本地服务未连接'
-  if (!conn.value.checked) return state.settings.demoMode ? '演示模式已就绪（未测试）' : '尚未测试连接'
+  if (!conn.value.checked) return '未测试连接'
   if (conn.value.ok) return `连接正常${conn.value.latency ? ` · 延迟 ${conn.value.latency} ms` : ''}（${conn.value.mode === 'demo' ? '演示模式' : '真实接口'}）`
   return '连接失败'
 })
@@ -184,7 +176,7 @@ async function onTest() {
 async function onSaveApi() {
   if (savingApi.value) return
   if (!form.demoMode && form.authType !== 'none' && !String(form.token || '').trim()) {
-    toast('真实模式下请先填写 API Token（或切换到演示模式）', 'error')
+    toast('请填写 API Token，或开启演示模式', 'error')
     return
   }
   if (!/^https?:\/\//i.test(String(form.apiBaseUrl || '').trim())) {
@@ -197,10 +189,10 @@ async function onSaveApi() {
     const r = await testOjConnection()
     if (r.ok) {
       await persistSettings({ lastTest: { ok: true, latency: r.latency, at: nowISO(), message: r.message }, lastSyncAt: nowISO() })
-      toast('API 配置已保存，连接正常')
+      toast('已保存，连接正常')
     } else {
       await persistSettings({ lastTest: { ok: false, latency: r.latency || 0, at: nowISO(), message: r.message } })
-      toast('配置已保存，但连接失败：' + (r.message || ''), 'error')
+      toast('已保存，连接失败：' + (r.message || ''), 'error')
     }
   } catch (e) {
     toast('保存失败：' + (e.message || e), 'error')
@@ -218,13 +210,13 @@ onMounted(() => {
   <div class="page settings-page">
     <div class="page-head">
       <div>
-        <h1 class="page-title">数据包与设置</h1>
-        <p class="page-sub">管理题解数据包的导入导出、XDFOJ API 连接与本地数据存储</p>
+        <h1 class="page-title">设置</h1>
+        <p class="page-sub">数据包、OJ 接口与本地存储</p>
       </div>
       <div class="row">
         <span class="badge" :class="state.serverOnline ? 'b-green' : 'b-red'">
           <span class="dot" :style="{ background: state.serverOnline ? 'var(--green)' : 'var(--red)' }"></span>
-          本地服务 {{ state.serverOnline ? '运行中' : '未连接' }}
+          {{ state.serverOnline ? '服务运行中' : '服务未连接' }}
         </span>
       </div>
     </div>
@@ -237,9 +229,8 @@ onMounted(() => {
           <div class="grow">
             <div class="row" style="gap: 8px">
               <h2 class="card-title">题解数据包</h2>
-              <span class="badge b-blue">格式 v{{ PACKAGE_VERSION }}</span>
             </div>
-            <div class="card-sub">把题号与题解打包成 .zip（不含题面，题面按题号从 XDFOJ 实时获取），在另一台电脑导入即可继续使用</div>
+            <div class="card-sub">打包题号与题解（.zip，不含题面），可在另一台电脑导入</div>
           </div>
         </div>
 
@@ -257,14 +248,14 @@ onMounted(() => {
                 <span class="radio-dot"></span>
                 <div class="grow">
                   <b>全部有题解的题目</b>
-                  <span>题库共 {{ state.problems.length }} 道题，其中 {{ problemsWithSolutions }} 道有题解 · 共 {{ state.solutions.length }} 个解法（无题解的 OJ 题目不占包体）</span>
+                  <span>{{ state.problems.length }} 道题中 {{ problemsWithSolutions }} 道有题解 · 共 {{ state.solutions.length }} 个解法</span>
                 </div>
               </div>
               <div class="radio-card" :class="{ on: scope === 'selected' }" @click="scope = 'selected'">
                 <span class="radio-dot"></span>
                 <div class="grow">
                   <b>已选题目 <span class="mini-pill">{{ state.selectedIds.length }}</span></b>
-                  <span>{{ state.selectedIds.length ? `只导出勾选的题目（其中有题解的 ${exportTargets.length} 道）` : '尚未在题库中勾选题目' }}</span>
+                  <span>{{ state.selectedIds.length ? `只导出已选题目 · 其中 ${exportTargets.length} 道有题解` : '还没在题库勾选题目' }}</span>
                 </div>
               </div>
             </div>
@@ -275,14 +266,13 @@ onMounted(() => {
             <div class="ck-grid">
               <button class="ck-item" :class="{ on: include.assets }" type="button" @click="include.assets = !include.assets">
                 <span class="ck" :class="{ on: include.assets }"><Icon v-if="include.assets" name="check" /></span>
-                <span><b>图片资源</b><i>题解中引用的图片一并打包</i></span>
+                <span><b>图片资源</b><i>题解引用的图片</i></span>
               </button>
               <button class="ck-item" :class="{ on: include.notes }" type="button" @click="include.notes = !include.notes">
                 <span class="ck" :class="{ on: include.notes }"><Icon v-if="include.notes" name="check" /></span>
-                <span><b>老师备注</b><i>易错点 / 老师备注文本</i></span>
+                <span><b>老师备注</b><i>易错点 / 备注</i></span>
               </button>
             </div>
-            <div class="pkg-note">数据包只包含题号与题解，不包含题面；导入后题目按题号实时显示 OJ 题面。</div>
           </div>
 
           <div class="export-row">
@@ -295,26 +285,12 @@ onMounted(() => {
             </button>
           </div>
 
-          <div class="pkg-preview">
-            <div class="row-between">
-              <div class="blk-label" style="margin: 0">数据包内容预览</div>
-              <span class="muted preview-count">{{ exportTargets.length }} 题 · {{ exportSolCount }} 解法</span>
-            </div>
-            <div class="file-tree mono">
-              <div v-for="(f, i) in previewFiles" :key="i" class="ft-row" :class="{ dim: f.includes('…') }">
-                <Icon :name="f === 'manifest.json' ? 'file-text' : f.startsWith('assets') ? 'image' : 'code'" :size="14" />
-                <span>{{ f }}</span>
-                <span v-if="f === 'manifest.json'" class="ft-tag">格式 / 版本 / 统计</span>
-              </div>
-            </div>
-          </div>
-
           <div class="last-export">
             <Icon name="clock" :size="15" />
             <template v-if="lastExport">
               上次导出：<b>{{ lastExport.filename }}</b> · {{ fmtTime(lastExport.at) }} · {{ lastExport.counts?.problems || 0 }} 题 / {{ lastExport.counts?.solutions || 0 }} 解法
             </template>
-            <template v-else>还没有导出记录，导出后会显示在这里。</template>
+            <template v-else>暂无导出记录</template>
           </div>
         </div>
 
@@ -332,7 +308,7 @@ onMounted(() => {
             <div class="dz-ic"><Icon name="upload" :size="24" /></div>
             <template v-if="!file">
               <b>点击选择，或把题解数据包拖到这里</b>
-              <span>仅支持 .zip 格式（题解工坊数据包 v{{ PACKAGE_VERSION }}）</span>
+              <span>仅支持 .zip（数据包 v{{ PACKAGE_VERSION }}）</span>
             </template>
             <template v-else>
               <b>{{ file.name }}</b>
@@ -340,7 +316,7 @@ onMounted(() => {
             </template>
           </div>
           <div v-if="file" class="row" style="margin-top: -4px">
-            <button class="btn btn-xs btn-ghost" type="button" @click.stop="clearFile"><Icon name="x" :size="13" /> 移除已选文件</button>
+            <button class="btn btn-xs btn-ghost" type="button" @click.stop="clearFile"><Icon name="x" :size="13" /> 移除</button>
           </div>
 
           <div class="field-block">
@@ -349,15 +325,15 @@ onMounted(() => {
               <div class="radio-card" :class="{ on: importMode === 'merge' }" @click="importMode = 'merge'">
                 <span class="radio-dot"></span>
                 <div class="grow">
-                  <b>合并题解（保留两边）</b>
-                  <span>同题号保留本地题解，按解法标题去重后追加数据包里的新解法</span>
+                  <b>合并题解</b>
+                  <span>保留本地题解，追加包内新解法</span>
                 </div>
               </div>
               <div class="radio-card" :class="{ on: importMode === 'overwrite' }" @click="importMode = 'overwrite'">
                 <span class="radio-dot"></span>
                 <div class="grow">
                   <b>覆盖旧题解</b>
-                  <span>用数据包内的题解整体替换本地同题号题解（题号不变）</span>
+                  <span>用数据包内题解替换本地同题号题解</span>
                 </div>
               </div>
             </div>
@@ -366,16 +342,16 @@ onMounted(() => {
           <div class="ck-grid two">
             <button class="ck-item" :class="{ on: importAssets }" type="button" @click="importAssets = !importAssets">
               <span class="ck" :class="{ on: importAssets }"><Icon v-if="importAssets" name="check" /></span>
-              <span><b>导入图片资源</b><i>恢复题解中引用的图片</i></span>
+              <span><b>导入图片资源</b><i>题解引用的图片</i></span>
             </button>
             <button class="ck-item" :class="{ on: importNotes }" type="button" @click="importNotes = !importNotes">
               <span class="ck" :class="{ on: importNotes }"><Icon v-if="importNotes" name="check" /></span>
-              <span><b>导入老师备注</b><i>恢复易错点 / 备注文本</i></span>
+              <span><b>导入老师备注</b><i>易错点 / 备注</i></span>
             </button>
           </div>
 
           <button class="btn btn-primary btn-block btn-lg" type="button" :disabled="!file || importing" @click="doImport">
-            <span v-if="importing" class="spin"></span><Icon v-else name="upload" :size="16" /> {{ importing ? '正在导入并合并题解…' : '开始导入题解包' }}
+            <span v-if="importing" class="spin"></span><Icon v-else name="upload" :size="16" /> {{ importing ? '正在导入…' : '开始导入' }}
           </button>
 
           <div v-if="importResult" class="import-result" :class="importResult.ok ? 'ok' : 'err'">
@@ -405,9 +381,9 @@ onMounted(() => {
           <div class="grow">
             <div class="row" style="gap: 8px">
               <h2 class="card-title">XDFOJ API 连接</h2>
-              <span class="badge" :class="connOk ? 'b-green' : 'b-orange'">{{ connOk ? '已连接' : '未连接' }}</span>
+              <span class="badge" :class="connOk ? 'b-green' : (conn.checked ? 'b-red' : 'b-gray')">{{ connOk ? '已连接' : (conn.checked ? '连接失败' : '未测试') }}</span>
             </div>
-            <div class="card-sub">Token（如需登录态）只写入本机 <span class="mono">server/data/config.json</span>，由本地服务代理请求，不经过前端页面；题面接口公开可读，默认无需 Token</div>
+            <div class="card-sub">默认无需 Token；Token 只存本机，由本地服务代理请求</div>
           </div>
         </div>
 
@@ -416,7 +392,7 @@ onMounted(() => {
           <div class="demo-row" :class="{ on: form.demoMode }">
             <div class="grow">
               <b><Icon name="zap" :size="14" /> 演示模式</b>
-              <span>默认关闭，直接请求真实 XDFOJ 题面接口（<span class="mono">/get-problem-detail</span>，公开可读）。开启后不联网，改用内置示例题面（P1010 / P1005 / C2N02 / P1017 / P1014 / P1009）演示流程。</span>
+              <span>开启后不联网，改用内置示例题面</span>
             </div>
             <button class="switch" :class="{ on: form.demoMode }" type="button" role="switch" :aria-checked="form.demoMode" @click="form.demoMode = !form.demoMode"></button>
           </div>
@@ -429,7 +405,7 @@ onMounted(() => {
             <div class="field">
               <label>鉴权方式</label>
               <select v-model="form.authType" class="select" :disabled="form.demoMode">
-                <option value="none">无需鉴权（公开接口，推荐）</option>
+                <option value="none">无需鉴权（公开接口）</option>
                 <option value="header">Authorization 请求头（放原始 Token）</option>
                 <option value="bearer">Bearer Token</option>
                 <option value="query">URL 参数</option>
@@ -453,7 +429,7 @@ onMounted(() => {
           </div>
 
           <button class="advanced-toggle" type="button" @click="advancedOpen = !advancedOpen">
-            <Icon :name="advancedOpen ? 'chevron-down' : 'chevron-right'" :size="15" /> 高级设置（接口路径与参数）
+            <Icon :name="advancedOpen ? 'chevron-down' : 'chevron-right'" :size="15" /> 高级设置
           </button>
           <div v-if="advancedOpen" class="form-grid">
             <div class="field">
@@ -475,7 +451,7 @@ onMounted(() => {
               <span v-if="testing" class="spin"></span><Icon v-else name="zap" :size="15" /> {{ testing ? '测试中…' : '测试连接' }}
             </button>
             <button class="btn btn-primary grow" type="button" :disabled="savingApi" @click="onSaveApi">
-              <span v-if="savingApi" class="spin"></span><Icon v-else name="save" :size="15" /> {{ savingApi ? '保存并同步中…' : '保存并同步' }}
+              <span v-if="savingApi" class="spin"></span><Icon v-else name="save" :size="15" /> {{ savingApi ? '保存中…' : '保存设置' }}
             </button>
           </div>
 
@@ -484,7 +460,8 @@ onMounted(() => {
             <div class="grow">
               <b>{{ connTitle }}</b>
               <span v-if="connOk && conn.sampleTitle">示例题：{{ conn.sampleTitle }} · {{ conn.message }}</span>
-              <span v-else-if="!state.serverOnline">请通过 <span class="mono">npm start</span> 启动本地服务后访问 http://127.0.0.1:3789</span>
+              <span v-else-if="!state.serverOnline">通过 <span class="mono">npm start</span> 启动本地服务后访问 http://127.0.0.1:3789</span>
+              <span v-else-if="!conn.checked">公开接口，无需 Token</span>
               <span v-else>{{ conn.message || '填写配置后点击「测试连接」验证' }}</span>
             </div>
             <span v-if="connOk && conn.latency" class="mono conn-ms">{{ conn.latency }} ms</span>
@@ -498,12 +475,11 @@ onMounted(() => {
       <div class="storage-ic"><Icon name="layers" :size="20" /></div>
       <div class="storage-main">
         <div class="row" style="gap: 8px">
-          <b>本地数据存储</b>
-          <span class="badge b-green">本地硬盘文件 · 清除浏览器缓存不丢失</span>
+          <b>本地存储</b>
+          <span class="badge b-green">本机硬盘</span>
         </div>
         <div class="storage-sub">
-            题目、题解与图片保存在本机硬盘（由本地服务管理，位于项目目录 <span class="mono">server/data/studio/</span>），清除浏览器缓存 / 站点数据或更换浏览器都不受影响；换电脑请用数据包迁移。
-          <template v-if="storage.ok"> 当前占用约 <b>{{ formatBytes(storage.bytes) }}</b> · {{ storage.files }} 个数据文件 · 目录：<span class="mono">{{ storage.dir }}</span></template>
+          存放在本机 <span class="mono">server/data/studio/</span>，清缓存不丢 · 当前占用 <b>{{ formatBytes(storage.bytes) }}</b> · {{ storage.files }} 个文件
         </div>
       </div>
       <div class="storage-side">
@@ -558,13 +534,6 @@ onMounted(() => {
 .fname .ic { color: var(--primary); flex: none; }
 .export-row .btn { height: 40px; flex: none; }
 
-.pkg-preview { background: #FAFBFE; border: 1px solid var(--line-2); border-radius: 12px; padding: 11px 13px; display: flex; flex-direction: column; gap: 8px; }
-.preview-count { font-size: 11.5px; }
-.file-tree { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--ink-2); }
-.ft-row { display: flex; align-items: center; gap: 7px; height: 24px; padding: 0 6px; border-radius: 6px; }
-.ft-row .ic { color: var(--primary); opacity: .8; flex: none; }
-.ft-row.dim { color: var(--ink-3); font-style: italic; }
-.ft-tag { margin-left: auto; font-size: 10.5px; color: var(--ink-3); font-family: var(--sans); }
 .last-export { display: flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--ink-2); line-height: 1.6; }
 .last-export .ic { color: var(--ink-3); flex: none; }
 .last-export b { color: var(--ink); }
@@ -642,7 +611,7 @@ onMounted(() => {
 .storage-sub { font-size: 12.5px; color: var(--ink-2); margin-top: 3px; line-height: 1.6; }
 .storage-sub b { font-size: 12.5px; color: var(--ink); }
 .storage-progress { height: 6px; border-radius: 6px; background: #EDF1F8; margin-top: 8px; overflow: hidden; max-width: 560px; }
-.sp-fill { height: 100%; border-radius: 6px; background: linear-gradient(90deg, #3D63F5, #6C8CFF); transition: width .4s; }
+.sp-fill { height: 100%; border-radius: 6px; background: var(--primary); transition: width .4s; }
 .storage-side { display: flex; align-items: center; gap: 18px; flex-wrap: wrap; }
 .storage-nums { display: flex; gap: 18px; }
 .storage-nums div { text-align: center; }

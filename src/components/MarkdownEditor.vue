@@ -8,7 +8,7 @@ import { assetsToUrls, urlsToAssets } from '../lib/markdown'
 const props = defineProps({
   modelValue: { type: String, default: '' },
   height: { type: String, default: '480px' },
-  placeholder: { type: String, default: '在这里写题解思路，支持 Markdown 与 $公式$、$$块级公式$$ …' }
+  placeholder: { type: String, default: '写解题思路（支持 Markdown 与公式）' }
 })
 const emit = defineEmits(['update:modelValue'])
 

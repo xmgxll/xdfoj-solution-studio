@@ -313,9 +313,9 @@ async function resync() {
       return
     }
     if (stmtEntry.value?.error) {
-      toast('刷新失败，当前显示上次获取的题面：' + stmtEntry.value.error, 'error')
+      toast('刷新失败，当前显示上次题面：' + stmtEntry.value.error, 'error')
     } else {
-      toast(`已刷新题面「${stmt.value?.title || p.ojId}」（实时来自 XDFOJ，题解不受影响）`)
+      toast(`已刷新题面「${stmt.value?.title || p.ojId}」`)
     }
   } finally {
     resyncing.value = false
@@ -368,7 +368,7 @@ onBeforeUnmount(() => {
           <Icon v-else name="check-circle" :size="15" />
           {{ savedText }}
         </span>
-        <button class="btn" type="button" @click="previewPdf"><Icon name="eye" :size="16" /> 预览 PDF 效果</button>
+        <button class="btn" type="button" @click="previewPdf"><Icon name="eye" :size="16" /> 预览 PDF</button>
         <button class="btn btn-primary" type="button" :disabled="saving" @click="manualSave"><Icon name="save" :size="16" /> 保存题解</button>
       </div>
     </div>
@@ -398,7 +398,7 @@ onBeforeUnmount(() => {
           <div v-if="!stmt && stmtEntry?.loading" class="stmt-state">
             <span class="spin"></span>
             <b>正在从 XDFOJ 获取题面…</b>
-            <p class="muted">题面实时读取，不保存在本地；你的题解不受影响。</p>
+            <p class="muted">题面实时读取，不保存到本地</p>
           </div>
           <!-- 获取失败且没有缓存 -->
           <div v-else-if="!stmt && (stmtEntry?.error || !problem.ojId)" class="stmt-state err">
@@ -418,7 +418,7 @@ onBeforeUnmount(() => {
             <section class="stmt-sec">
               <h4>题目描述</h4>
               <div v-if="stmt.description" class="md-body" v-html="md(stmt.description)"></div>
-              <p v-else class="muted">OJ 题面暂无题目描述。</p>
+              <p v-else class="muted">暂无题目描述</p>
             </section>
             <section v-if="stmt.inputDesc" class="stmt-sec">
               <h4>输入描述</h4>
@@ -454,8 +454,8 @@ onBeforeUnmount(() => {
         <div class="stmt-foot">
           <span class="muted">
             <Icon name="clock" :size="14" />
-            <template v-if="stmtEntry?.fetchedAt">题面实时来自 XDFOJ · {{ fmtTime(stmtEntry.fetchedAt) }} 获取</template>
-            <template v-else>题面实时来自 XDFOJ · 尚未获取</template>
+            <template v-if="stmtEntry?.fetchedAt">题面来自 XDFOJ · {{ fmtTime(stmtEntry.fetchedAt) }}</template>
+            <template v-else>题面来自 XDFOJ · 尚未获取</template>
           </span>
           <button class="btn btn-sm" type="button" :disabled="resyncing || !problem.ojId" @click="resync">
             <span v-if="resyncing" class="spin"></span><Icon v-else name="refresh" :size="14" /> {{ resyncing ? '刷新中…' : '刷新题面' }}
@@ -482,7 +482,7 @@ onBeforeUnmount(() => {
           <div v-if="activeSolution || isDraft" class="sol-body">
             <!-- 标题 + 操作 -->
             <div class="sol-head">
-              <input v-model="form.title" class="title-input grow" :class="{ invalid: !form.title.trim() }" placeholder="给这个解法起个名字（必填），如：解法 2 · 前缀和优化" aria-required="true" />
+              <input v-model="form.title" class="title-input grow" :class="{ invalid: !form.title.trim() }" placeholder="题解名称（必填），如：前缀和优化" aria-required="true" />
               <span v-if="!form.title.trim()" class="req-tip"><Icon name="alert" :size="13" /> 请填写题解名称</span>
               <div v-if="activeSolution" class="row sol-head-actions">
                 <button class="btn btn-sm del-sol-btn" type="button" @click="askDeleteSolution"><Icon name="trash" :size="14" /> 删除解法</button>
@@ -495,7 +495,7 @@ onBeforeUnmount(() => {
                   </div>
                 </div>
               </div>
-              <span v-else class="draft-flag"><Icon name="edit" :size="13" /> 写下内容后自动保存</span>
+              <span v-else class="draft-flag"><Icon name="edit" :size="13" /> 填写后自动保存</span>
             </div>
 
             <!-- 算法标签 -->
@@ -524,9 +524,6 @@ onBeforeUnmount(() => {
             </div>
             <MarkdownEditor v-if="editorMode === 'markdown'" v-model="form.ideaMd" height="470px" />
             <RichEditor v-else v-model="form.ideaMd" height="470px" />
-            <div class="editor-hint">
-              <span><Icon name="info" :size="13" /> 支持 <b>$...$</b> 行内公式与 <b>$$...$$</b> 块级公式（KaTeX 渲染），Markdown 与富文本可随时切换，内容互通。</span>
-            </div>
 
             <!-- 复杂度 -->
             <div class="cx-grid">
@@ -575,8 +572,8 @@ onBeforeUnmount(() => {
                   <button class="switch" :class="{ on: form.includeNotesInPdf }" type="button" role="switch" :aria-checked="form.includeNotesInPdf" @click="form.includeNotesInPdf = !form.includeNotesInPdf"></button>
                 </label>
               </div>
-              <textarea v-model="form.notes" class="notes-input" rows="3" placeholder="写给学生看的提醒，例如：最高位进位不要漏、long long 别忘开…"></textarea>
-              <div class="notes-tip">开启「随 PDF 导出」后，这段备注会以黄色提示框出现在讲义中对应解法的末尾。</div>
+              <textarea v-model="form.notes" class="notes-input" rows="3" placeholder="写给学生看的提醒（可选）"></textarea>
+              <div class="notes-tip">开启后，以黄色提示框出现在 PDF 对应解法末尾</div>
             </div>
           </div>
         </div>
@@ -585,8 +582,7 @@ onBeforeUnmount(() => {
 
     <Modal v-model="showDeleteSol" title="删除解法">
       <p style="margin: 0; line-height: 1.7">
-        确定删除 <b>{{ activeSolution?.title }}</b> 吗？该解法下的思路、代码和备注会一并删除，且不可恢复。<br />
-        <span class="muted">删除后这道题若没有其他解法，将回到空白状态，不会自动生成空题解。</span>
+        确定删除「{{ activeSolution?.title }}」？思路、代码和备注会一并删除，无法恢复。
       </p>
       <template #footer>
         <button class="btn" type="button" @click="showDeleteSol = false">取消</button>
@@ -701,9 +697,6 @@ onBeforeUnmount(() => {
 .sec-bar { width: 4px; height: 15px; border-radius: 2px; background: var(--primary); }
 .sec-right { display: flex; align-items: center; gap: 12px; }
 .char-count { font-size: 12px; }
-.editor-hint { font-size: 12px; color: var(--ink-3); display: flex; align-items: center; gap: 6px; margin-top: -4px; }
-.editor-hint .ic { flex: none; }
-.editor-hint b { color: var(--ink-2); font-family: var(--mono); font-weight: 600; }
 
 .cx-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-top: 4px; }
 .cx-grid label { display: inline-flex; align-items: center; gap: 5px; }
@@ -718,11 +711,11 @@ onBeforeUnmount(() => {
 .code-btn:hover { background: rgba(255, 255, 255, .1); color: #fff; border-color: transparent; }
 .code-card :deep(.code-editor) { border: 0; border-radius: 0; }
 
-.notes-box { border: 1px solid #F6DDB8; background: #FFFAF0; border-radius: 13px; padding: 12px 14px; display: flex; flex-direction: column; gap: 8px; }
+.notes-box { border: 1px solid #F0E2C8; background: #FCFAF5; border-radius: 13px; padding: 12px 14px; display: flex; flex-direction: column; gap: 8px; }
 .notes-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .notes-title { display: inline-flex; align-items: center; gap: 6px; font-weight: 800; font-size: 13.5px; color: #8A4B0F; }
 .notes-toggle { display: inline-flex; align-items: center; gap: 8px; font-size: 12.5px; font-weight: 600; color: #8A4B0F; cursor: pointer; }
-.notes-input { width: 100%; border: 1px solid #F3DCBB; border-radius: 10px; background: #FFFDF8; padding: 9px 11px; resize: vertical; outline: none; font-size: 13.5px; line-height: 1.65; color: #4A3520; min-height: 68px; }
+.notes-input { width: 100%; border: 1px solid #EFE3CE; border-radius: 10px; background: #FFFDF9; padding: 9px 11px; resize: vertical; outline: none; font-size: 13.5px; line-height: 1.65; color: #4A3520; min-height: 68px; }
 .notes-input:focus { border-color: #E8B878; box-shadow: 0 0 0 3px rgba(224, 123, 26, .1); }
 .notes-input::placeholder { color: #B99A76; }
 .notes-tip { font-size: 11.5px; color: #A07A4E; line-height: 1.5; }

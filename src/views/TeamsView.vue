@@ -148,10 +148,10 @@ watch(() => ojAuth.loggedIn, (v) => {
         <h1 class="page-title">团队</h1>
         <div class="page-sub">
           <template v-if="ojAuth.loggedIn">
-            新东方 OJ 教师团队 · {{ user.nickname || '教师' }}<template v-if="user.school">（{{ user.school }}）</template>
-            <template v-if="loaded"> · 共 {{ teams.length }} 个团队</template>
+            {{ user.nickname || '教师' }}<template v-if="user.school"> · {{ user.school }}</template>
+            <template v-if="loaded"> · {{ teams.length }} 个团队</template>
           </template>
-          <template v-else>读取新东方 OJ（code.xdf.cn）教师账号下的团队信息</template>
+          <template v-else>读取新东方 OJ 教师账号下的团队</template>
         </div>
       </div>
       <div v-if="ojAuth.loggedIn" class="tm-head-actions">
@@ -166,7 +166,7 @@ watch(() => ojAuth.loggedIn, (v) => {
 
     <!-- 检查登录态 -->
     <div v-if="!ojAuth.loaded" class="card tm-state">
-      <span class="spin"></span> 正在检查新东方 OJ 教师登录态…
+      <span class="spin"></span> 正在检查教师登录态…
     </div>
 
     <!-- 未登录：教师登录面板 -->
@@ -174,10 +174,10 @@ watch(() => ojAuth.loggedIn, (v) => {
       <div class="tm-login-left">
         <div class="tm-login-badge"><Icon name="users" :size="26" /></div>
         <h2>新东方 OJ · 教师登录</h2>
-        <p>题解工坊是给老师用的教学工具。使用新东方 OJ 教师账号登录后，可以在这里查看你在 OJ 上的团队、成员、公告、训练与比赛。</p>
+        <p>给老师用的教学工具。用新东方 OJ 教师账号登录，查看你的团队、成员、训练与比赛。</p>
         <ul>
-          <li><Icon name="shield" :size="16" /><span>教师账号通过新东方统一身份认证（E2）登录，无需在题解工坊输入账号密码</span></li>
-          <li><Icon name="shield" :size="16" /><span>只读取本机浏览器里 code.xdf.cn 的登录态，令牌仅保存在本机硬盘，不会上传</span></li>
+          <li><Icon name="shield" :size="16" /><span>走新东方统一身份认证（E2），不用在题解工坊输入账号密码</span></li>
+          <li><Icon name="shield" :size="16" /><span>只读取本机浏览器 code.xdf.cn 登录态，令牌只存本机</span></li>
         </ul>
         <a class="tm-btn tm-btn-soft" href="https://code.xdf.cn/oj/" target="_blank" rel="noopener">
           <Icon name="external" :size="15" /> 打开新东方 OJ
@@ -185,16 +185,16 @@ watch(() => ojAuth.loggedIn, (v) => {
       </div>
       <div class="tm-login-right">
         <h3>教师登录</h3>
-        <p class="tm-login-tip">请先在 <b>Edge / Chrome</b> 打开新东方 OJ 并完成教师登录，然后点击下方按钮：</p>
+        <p class="tm-login-tip">先在 <b>Edge / Chrome</b> 登录新东方 OJ，再点下方按钮</p>
         <div v-if="ojAuth.expired" class="tm-alert warn">
-          <Icon name="alert-circle" :size="16" /> {{ ojAuth.error || '新东方 OJ 教师登录已过期，请重新读取登录态。' }}
+          <Icon name="alert-circle" :size="16" /> {{ ojAuth.error || '教师登录已过期，请重新读取' }}
         </div>
         <button class="tm-btn tm-btn-primary tm-btn-lg" type="button" :disabled="loginBusy" @click="doBrowserLogin">
           <span v-if="loginBusy" class="spin"></span>
           <Icon v-else name="users" :size="17" />
-          {{ loginBusy ? '正在读取本机教师登录态…' : '读取本机浏览器教师登录态' }}
+          {{ loginBusy ? '正在读取登录态…' : '读取本机浏览器教师登录态' }}
         </button>
-        <div class="tm-login-note">支持 Microsoft Edge、Google Chrome，自动识别已登录的教师账号</div>
+        <div class="tm-login-note">支持 Edge / Chrome，自动识别已登录教师</div>
         <div v-if="loginError" class="tm-alert err">
           <Icon name="alert-circle" :size="16" /> {{ loginError }}
         </div>
@@ -207,11 +207,11 @@ watch(() => ojAuth.loggedIn, (v) => {
             class="tm-textarea"
             rows="3"
             spellcheck="false"
-            placeholder="粘贴新东方 OJ 登录令牌（localStorage.token）"
+            placeholder="粘贴 localStorage.token"
           ></textarea>
           <div class="tm-token-help">
-            获取方式：在已登录的新东方 OJ 页面按 <code>F12</code> 打开控制台，执行
-            <code>localStorage.getItem('token')</code>，复制引号里的内容粘贴到这里。
+            在新东方 OJ 页面按 <code>F12</code>，执行
+            <code>localStorage.getItem('token')</code>，粘贴引号里的内容。
           </div>
           <button class="tm-btn tm-btn-primary" type="button" :disabled="tokenBusy || !tokenInput.trim()" @click="doTokenLogin">
             {{ tokenBusy ? '校验中…' : '用令牌登录' }}
@@ -223,24 +223,24 @@ watch(() => ojAuth.loggedIn, (v) => {
     <!-- 已登录：我的团队 -->
     <template v-else>
       <div v-if="ojAuth.expired" class="tm-alert warn">
-        <Icon name="alert-circle" :size="16" /> {{ ojAuth.error || '新东方 OJ 教师登录已过期，请退出后重新登录。' }}
+        <Icon name="alert-circle" :size="16" /> {{ ojAuth.error || '教师登录已过期，请重新登录' }}
       </div>
 
       <div class="tm-stats">
         <div class="card tm-stat">
-          <div class="tm-stat-icon blue"><Icon name="layers" :size="20" /></div>
+          <div class="tm-stat-icon"><Icon name="layers" :size="20" /></div>
           <div><b>{{ teams.length }}</b><span>我的团队</span></div>
         </div>
         <div class="card tm-stat">
-          <div class="tm-stat-icon green"><Icon name="star" :size="20" /></div>
+          <div class="tm-stat-icon"><Icon name="star" :size="20" /></div>
           <div><b>{{ createdCount }}</b><span>我创建的</span></div>
         </div>
         <div class="card tm-stat">
-          <div class="tm-stat-icon purple"><Icon name="users" :size="20" /></div>
+          <div class="tm-stat-icon"><Icon name="users" :size="20" /></div>
           <div><b>{{ joinedCount }}</b><span>我加入的</span></div>
         </div>
         <div class="card tm-stat">
-          <div class="tm-stat-icon orange"><Icon name="user" :size="20" /></div>
+          <div class="tm-stat-icon"><Icon name="user" :size="20" /></div>
           <div><b>{{ totalMembers }}</b><span>成员人次</span></div>
         </div>
       </div>
@@ -248,7 +248,7 @@ watch(() => ojAuth.loggedIn, (v) => {
       <div class="tm-toolbar card">
         <div class="tm-search">
           <Icon name="search" :size="16" />
-          <input v-model="keyword" type="search" placeholder="搜索团队名称、简称、简介或队长" />
+          <input v-model="keyword" type="search" placeholder="搜索团队 / 简称 / 队长" />
         </div>
         <div class="tm-types">
           <button
@@ -289,8 +289,8 @@ watch(() => ojAuth.loggedIn, (v) => {
       <div v-else-if="!filtered.length" class="card tm-empty">
         <div class="tm-empty-icon"><Icon name="users" :size="28" /></div>
         <h3>{{ teams.length ? '没有符合条件的团队' : '还没有加入任何团队' }}</h3>
-        <p v-if="teams.length">换个关键词或筛选条件试试</p>
-        <p v-else>在浏览器中打开新东方 OJ 加入团队后，点击右上角「刷新」即可读取。</p>
+        <p v-if="teams.length">换个关键词或筛选条件</p>
+        <p v-else>在新东方 OJ 加入团队后，点右上角「刷新」。</p>
       </div>
 
       <div v-else class="tm-grid">
@@ -318,7 +318,7 @@ watch(() => ojAuth.loggedIn, (v) => {
             </div>
             <span class="tm-type" :class="'t-' + t.auth">{{ teamType(t.auth).short }}</span>
           </div>
-          <p class="tm-brief" :class="{ empty: !t.brief }">{{ t.brief || '这个团队还没有填写简介' }}</p>
+          <p class="tm-brief" :class="{ empty: !t.brief }">{{ t.brief || '暂无简介' }}</p>
           <div class="tm-team-foot">
             <div class="tm-owner">
               <span class="tm-owner-avatar">{{ initialOf(t.nickname || t.owner) }}</span>
@@ -354,10 +354,10 @@ watch(() => ojAuth.loggedIn, (v) => {
 }
 .tm-btn:hover { border-color: #b9c8e2; background: #f7f9fd; }
 .tm-btn:disabled { opacity: .55; cursor: not-allowed; }
-.tm-btn-primary { background: linear-gradient(135deg, #2f6bff, #4b86ff); border-color: transparent; color: #fff; box-shadow: 0 4px 14px rgba(47, 107, 255, .28); }
-.tm-btn-primary:hover { background: linear-gradient(135deg, #245ce6, #3f79f5); border-color: transparent; }
-.tm-btn-soft { background: #eef4ff; border-color: transparent; color: #2559d6; }
-.tm-btn-soft:hover { background: #e3edff; border-color: transparent; }
+.tm-btn-primary { background: var(--primary); border-color: var(--primary); color: #fff; }
+.tm-btn-primary:hover { background: var(--primary-600); border-color: var(--primary-600); }
+.tm-btn-soft { background: var(--primary-50); border-color: transparent; color: var(--primary); }
+.tm-btn-soft:hover { background: #E3EBFF; border-color: transparent; }
 .tm-btn-ghost { color: #68758a; }
 .tm-btn-lg { height: 44px; font-size: 14.5px; border-radius: 12px; width: 100%; }
 
@@ -367,11 +367,7 @@ watch(() => ojAuth.loggedIn, (v) => {
 .tm-login { display: grid; grid-template-columns: minmax(0, 1.08fr) minmax(0, .92fr); overflow: hidden; margin-top: 8px; border-radius: 20px; padding: 0; }
 .tm-login-left {
   padding: 38px 40px 34px; color: #fff; position: relative; overflow: hidden;
-  background: radial-gradient(900px 420px at -5% -10%, #7fb0ff 0%, transparent 55%), linear-gradient(135deg, #1d4ed8 0%, #2f6bff 45%, #4d8dff 100%);
-}
-.tm-login-left::after {
-  content: ''; position: absolute; right: -70px; bottom: -110px; width: 300px; height: 300px; border-radius: 50%;
-  background: rgba(255, 255, 255, .12); box-shadow: 0 0 0 36px rgba(255, 255, 255, .06), 0 0 0 76px rgba(255, 255, 255, .04);
+  background: #2F55E8;
 }
 .tm-login-badge { width: 54px; height: 54px; border-radius: 16px; display: flex; align-items: center; justify-content: center; background: rgba(255, 255, 255, .18); border: 1px solid rgba(255, 255, 255, .28); margin-bottom: 18px; }
 .tm-login-left h2 { margin: 0 0 12px; font-size: 26px; font-weight: 800; letter-spacing: .3px; }
@@ -379,7 +375,7 @@ watch(() => ojAuth.loggedIn, (v) => {
 .tm-login-left ul { list-style: none; margin: 0 0 26px; padding: 0; display: flex; flex-direction: column; gap: 12px; position: relative; z-index: 1; }
 .tm-login-left li { display: flex; gap: 9px; align-items: flex-start; font-size: 13.5px; line-height: 1.65; color: rgba(255, 255, 255, .94); }
 .tm-login-left li :deep(svg) { flex-shrink: 0; margin-top: 2px; opacity: .9; }
-.tm-login-left .tm-btn-soft { background: rgba(255, 255, 255, .16); border: 1px solid rgba(255, 255, 255, .32); color: #fff; position: relative; z-index: 1; backdrop-filter: blur(4px); }
+.tm-login-left .tm-btn-soft { background: rgba(255, 255, 255, .16); border: 1px solid rgba(255, 255, 255, .32); color: #fff; position: relative; z-index: 1; }
 .tm-login-left .tm-btn-soft:hover { background: rgba(255, 255, 255, .24); border-color: rgba(255, 255, 255, .32); }
 .tm-login-right { padding: 38px 40px 34px; display: flex; flex-direction: column; justify-content: center; background: #fff; }
 .tm-login-right h3 { margin: 0 0 8px; font-size: 20px; font-weight: 800; color: #17233d; }
@@ -405,11 +401,8 @@ watch(() => ojAuth.loggedIn, (v) => {
 /* ---------- 统计 ---------- */
 .tm-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; margin-bottom: 14px; }
 .tm-stat { display: flex; align-items: center; gap: 13px; padding: 16px 18px; border-radius: 16px; }
-.tm-stat-icon { width: 42px; height: 42px; border-radius: 12px; display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
-.tm-stat-icon.blue { background: #eaf1ff; color: #2f6bff; }
-.tm-stat-icon.green { background: #e7f8ef; color: #16a05d; }
-.tm-stat-icon.purple { background: #f0ecff; color: #7a5af8; }
-.tm-stat-icon.orange { background: #fff2e3; color: #ee8614; }
+.tm-stat-icon { width: 42px; height: 42px; border-radius: 12px; display: flex; align-items: center; justify-content: center; flex-shrink: 0; background: #F2F4F8; color: #667085; }
+.tm-stat:first-child .tm-stat-icon { background: var(--primary-50); color: var(--primary); }
 .tm-stat b { display: block; font-size: 22px; font-weight: 800; color: #17233d; line-height: 1.15; font-variant-numeric: tabular-nums; }
 .tm-stat span { font-size: 12.5px; color: #8793a6; }
 
@@ -425,9 +418,9 @@ watch(() => ojAuth.loggedIn, (v) => {
 }
 .tm-chip span { font-size: 11.5px; font-weight: 700; color: #96a2b4; font-variant-numeric: tabular-nums; }
 .tm-chip:hover { background: #edf2fa; }
-.tm-chip.active { background: #eaf1ff; color: #2559d6; border-color: #c9dcff; }
-.tm-chip.active span { color: #2f6bff; }
-.tm-chip-own.active { background: #fff6e5; color: #b46a00; border-color: #ffe0a6; }
+.tm-chip.active { background: var(--primary-50); color: var(--primary); border-color: #D5E0FF; }
+.tm-chip.active span { color: var(--primary); }
+.tm-chip-own.active { background: #FFF4E5; color: #A35A0A; border-color: #F6E0BF; }
 .tm-tools { display: flex; align-items: center; gap: 8px; margin-left: auto; }
 .tm-select {
   height: 32px; border-radius: 9px; border: 1px solid #e1e8f2; background: #fff; color: #3a4962; font-size: 13px; font-weight: 600;
@@ -438,27 +431,20 @@ watch(() => ojAuth.loggedIn, (v) => {
 /* ---------- 团队卡片 ---------- */
 .tm-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
 .tm-team {
-  position: relative; display: flex; flex-direction: column; padding: 18px 18px 16px; border-radius: 18px; cursor: pointer; overflow: hidden;
-  border: 1px solid #e7edf5; transition: transform .18s ease, box-shadow .18s ease, border-color .18s ease; outline: none; background: #fff;
+  position: relative; display: flex; flex-direction: column; padding: 18px 18px 16px; border-radius: 14px; cursor: pointer; overflow: hidden;
+  border: 1px solid var(--line); transition: border-color .15s, background .15s; outline: none; background: #fff;
 }
-.tm-team::before {
-  content: ''; position: absolute; left: 0; top: 0; bottom: 0; width: 3px; opacity: .9;
-  background: linear-gradient(180deg, #9bb9ff, #d6e4ff);
-}
-.tm-team.type-1::before { background: linear-gradient(180deg, #37c07a, #9ce6bc); }
-.tm-team.type-2::before { background: linear-gradient(180deg, #ffaa3b, #ffd48f); }
-.tm-team.type-3::before { background: linear-gradient(180deg, #8b6bff, #c6b4ff); }
-.tm-team:hover, .tm-team:focus-visible { transform: translateY(-3px); border-color: #cfdcf2; box-shadow: 0 12px 30px rgba(31, 61, 122, .1); }
+.tm-team:hover, .tm-team:focus-visible { border-color: #C7D4F5; background: #FBFCFE; }
 .tm-team-top { display: flex; align-items: flex-start; gap: 12px; margin-bottom: 12px; }
 .tm-avatar {
   width: 48px; height: 48px; border-radius: 14px; flex-shrink: 0; display: flex; align-items: center; justify-content: center;
-  font-size: 19px; font-weight: 800; color: #fff; overflow: hidden; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .25);
+  font-size: 19px; font-weight: 800; color: #fff; overflow: hidden;
 }
 .tm-avatar img { width: 100%; height: 100%; object-fit: cover; }
-.tm-avatar.bg-1 { background: linear-gradient(135deg, #25b36b, #59d392); }
-.tm-avatar.bg-2 { background: linear-gradient(135deg, #f08a1a, #ffb84d); }
-.tm-avatar.bg-3 { background: linear-gradient(135deg, #6b4df6, #9c83ff); }
-.tm-avatar.bg-0, .tm-avatar.bg-other { background: linear-gradient(135deg, #2f6bff, #6b9cff); }
+.tm-avatar.bg-1 { background: #1D9B63; }
+.tm-avatar.bg-2 { background: #E08A1E; }
+.tm-avatar.bg-3 { background: #6D55E8; }
+.tm-avatar.bg-0, .tm-avatar.bg-other { background: var(--primary); }
 .tm-team-titles { min-width: 0; flex: 1; }
 .tm-name {
   margin: 0 0 5px; font-size: 15.5px; font-weight: 800; color: #17233d; line-height: 1.42;

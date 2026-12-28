@@ -202,12 +202,12 @@ watch(() => route.query.tab, (v) => {
       </a>
     </div>
 
-    <div v-if="!ojAuth.loaded" class="card td-state"><span class="spin"></span> 正在检查新东方 OJ 教师登录态…</div>
+    <div v-if="!ojAuth.loaded" class="card td-state"><span class="spin"></span> 正在检查教师登录态…</div>
 
     <div v-else-if="!ojAuth.loggedIn" class="card td-state td-login-gate">
       <div class="td-gate-icon"><Icon name="users" :size="26" /></div>
       <h3>需要教师登录才能查看团队</h3>
-      <p>{{ ojAuth.error || '新东方 OJ 教师登录已失效或尚未登录。' }}</p>
+      <p>{{ ojAuth.error || '教师登录已失效或尚未登录' }}</p>
       <button class="tm-btn tm-btn-primary" type="button" @click="goTeams">去教师登录</button>
     </div>
 
@@ -226,9 +226,7 @@ watch(() => route.query.tab, (v) => {
     <template v-else-if="team">
       <!-- 团队头部 -->
       <div class="card td-hero">
-        <div class="td-cover" :class="'cover-' + team.auth">
-          <span class="td-cover-dot d1"></span><span class="td-cover-dot d2"></span><span class="td-cover-dot d3"></span>
-        </div>
+        <div class="td-cover" :class="'cover-' + team.auth"></div>
         <div class="td-hero-body">
           <div class="td-avatar" :class="'bg-' + team.auth">
             <img v-if="team.avatar && !avatarFailed" :src="team.avatar" alt="" @error="avatarFailed = true" />
@@ -238,12 +236,12 @@ watch(() => route.query.tab, (v) => {
             <div class="td-title-row">
               <h1>{{ team.name }}</h1>
               <span class="td-type" :class="'t-' + team.auth">{{ typeInfo.label }}</span>
-              <span v-if="userAuth" class="td-role"><Icon name="shield" :size="12" /> 我的身份：{{ memberRole(userAuth) }}</span>
+              <span v-if="userAuth" class="td-role"><Icon name="shield" :size="12" /> {{ memberRole(userAuth) }}</span>
             </div>
             <div class="td-under">
               <span v-if="team.shortName">简称「{{ team.shortName }}」</span>
-              <span>团队编号 #{{ team.id }}</span>
-              <span v-if="team.gmtCreate">创建于 {{ fmtDate(team.gmtCreate) }}</span>
+              <span>#{{ team.id }}</span>
+              <span v-if="team.gmtCreate">创建 {{ fmtDate(team.gmtCreate) }}</span>
             </div>
           </div>
           <div class="td-hero-stats">
@@ -254,7 +252,7 @@ watch(() => route.query.tab, (v) => {
           </div>
         </div>
         <div class="td-brief-row">
-          <p class="td-brief">{{ team.brief || '这个团队还没有填写简介' }}</p>
+          <p class="td-brief">{{ team.brief || '暂无简介' }}</p>
           <span v-if="team.nickname || team.owner" class="td-owner"><Icon name="user" :size="13" /> 队长 {{ team.nickname || team.owner }}</span>
         </div>
       </div>
@@ -281,21 +279,18 @@ watch(() => route.query.tab, (v) => {
         <div class="card td-card">
           <div class="td-card-head"><Icon name="book-open" :size="16" /> 团队简介</div>
           <div v-if="team.description" class="td-md md-body" v-html="descHtml"></div>
-          <div v-else class="td-empty-inline">团队还没有填写详细简介。</div>
+          <div v-else class="td-empty-inline">暂无详细简介</div>
         </div>
         <div class="card td-card td-info-card">
           <div class="td-card-head"><Icon name="info" :size="16" /> 团队信息</div>
           <dl class="td-info-list">
             <div><dt>团队类型</dt><dd>{{ typeInfo.label }}</dd></div>
             <div><dt>队长</dt><dd>{{ team.nickname || team.owner || '—' }}</dd></div>
-            <div><dt>团队成员</dt><dd>{{ team.memberCount }} 人</dd></div>
-            <div><dt>创建时间</dt><dd>{{ fmtDate(team.gmtCreate) || '—' }}</dd></div>
-            <div v-if="team.shortName"><dt>团队简称</dt><dd>{{ team.shortName }}</dd></div>
-            <div><dt>我的身份</dt><dd>{{ memberRole(userAuth) }}</dd></div>
+            <div><dt>成员</dt><dd>{{ team.memberCount }} 人</dd></div>
+            <div><dt>创建</dt><dd>{{ fmtDate(team.gmtCreate) || '—' }}</dd></div>
+            <div v-if="team.shortName"><dt>简称</dt><dd>{{ team.shortName }}</dd></div>
+            <div><dt>身份</dt><dd>{{ memberRole(userAuth) }}</dd></div>
           </dl>
-          <a class="tm-btn tm-btn-soft td-info-link" :href="ojTeamUrl" target="_blank" rel="noopener">
-            <Icon name="external" :size="14" /> 在新东方 OJ 查看团队
-          </a>
         </div>
       </div>
 
@@ -331,7 +326,7 @@ watch(() => route.query.tab, (v) => {
           <div v-if="!lists.announcements.length" class="td-empty-block">
             <div class="td-empty-icon"><Icon name="megaphone" :size="24" /></div>
             <h3>暂无团队公告</h3>
-            <p>这个团队还没有发布公告。</p>
+            <p>暂无公告</p>
           </div>
           <div v-else class="td-anns" :class="{ dim: tabLoading[activeTab] }">
             <article v-for="a in lists.announcements" :key="a.id" class="td-ann">
@@ -349,7 +344,7 @@ watch(() => route.query.tab, (v) => {
           <div v-if="!lists.problems.length" class="td-empty-block">
             <div class="td-empty-icon"><Icon name="code" :size="24" /></div>
             <h3>团队题库暂无题目</h3>
-            <p>该团队的题目练习多在「训练」中，可切换上方「训练」查看。</p>
+            <p>题目练习多在「训练」中</p>
           </div>
           <div v-else class="td-table-wrap" :class="{ dim: tabLoading[activeTab] }">
             <table class="td-table">
@@ -376,7 +371,7 @@ watch(() => route.query.tab, (v) => {
           <div v-if="!lists.trainings.length" class="td-empty-block">
             <div class="td-empty-icon"><Icon name="list" :size="24" /></div>
             <h3>暂无团队训练</h3>
-            <p>这个团队还没有发布训练题单。</p>
+            <p>还没有发布训练</p>
           </div>
           <div v-else class="td-trainings" :class="{ dim: tabLoading[activeTab] }">
             <article
@@ -396,8 +391,8 @@ watch(() => route.query.tab, (v) => {
                 </div>
                 <p v-if="t.description" class="td-training-desc">{{ plainText(t.description, 150) }}</p>
                 <div class="td-training-meta">
-                  <span><Icon name="code" :size="13" /> 题目 {{ t.problemCount }} 道</span>
-                  <span><Icon name="check-circle" :size="13" /> 完成 {{ t.acCount }} 人次</span>
+                  <span><Icon name="code" :size="13" /> 题目 {{ t.problemCount }}</span>
+                  <span><Icon name="check-circle" :size="13" /> 完成 {{ t.acCount }}</span>
                   <span v-if="t.nickname || t.author"><Icon name="user" :size="13" /> {{ t.nickname || t.author }}</span>
                   <span v-if="t.gmtModified"><Icon name="clock" :size="13" /> {{ fmtDateTime(t.gmtModified) }}</span>
                 </div>
@@ -412,7 +407,7 @@ watch(() => route.query.tab, (v) => {
           <div v-if="!lists.contests.length" class="td-empty-block">
             <div class="td-empty-icon"><Icon name="trophy" :size="24" /></div>
             <h3>暂无团队比赛</h3>
-            <p>这个团队还没有举办比赛。</p>
+            <p>还没有举办比赛</p>
           </div>
           <div v-else class="td-contests" :class="{ dim: tabLoading[activeTab] }">
             <article v-for="c in lists.contests" :key="c.id" class="td-contest">
@@ -457,9 +452,10 @@ watch(() => route.query.tab, (v) => {
 }
 .tm-btn:hover { border-color: #b9c8e2; background: #f7f9fd; }
 .tm-btn:disabled { opacity: .5; cursor: not-allowed; }
-.tm-btn-primary { background: linear-gradient(135deg, #2f6bff, #4b86ff); border-color: transparent; color: #fff; box-shadow: 0 4px 14px rgba(47, 107, 255, .28); }
-.tm-btn-soft { background: #eef4ff; border-color: transparent; color: #2559d6; }
-.tm-btn-soft:hover { background: #e3edff; border-color: transparent; }
+.tm-btn-primary { background: var(--primary); border-color: var(--primary); color: #fff; }
+.tm-btn-primary:hover { background: var(--primary-600); border-color: var(--primary-600); }
+.tm-btn-soft { background: var(--primary-50); border-color: transparent; color: var(--primary); }
+.tm-btn-soft:hover { background: #E3EBFF; border-color: transparent; }
 
 .tm-alert { display: flex; align-items: center; gap: 8px; padding: 10px 14px; border-radius: 11px; font-size: 13px; line-height: 1.6; margin-bottom: 14px; }
 .tm-alert.err { background: #fff1f1; border: 1px solid #ffd2d2; color: #c22f2f; }
@@ -474,23 +470,13 @@ watch(() => route.query.tab, (v) => {
 
 /* ---------- 团队头部 ---------- */
 .td-hero { border-radius: 20px; overflow: hidden; margin-bottom: 14px; border: 1px solid #e7edf5; background: #fff; padding: 0; }
-.td-cover { position: relative; height: 74px; overflow: hidden; background: linear-gradient(120deg, #1e4fd6 0%, #2f6bff 48%, #5a97ff 100%); }
-.td-cover.cover-1 { background: linear-gradient(120deg, #0f8f58 0%, #22b573 48%, #62d69f 100%); }
-.td-cover.cover-2 { background: linear-gradient(120deg, #d9740a 0%, #f3992b 48%, #ffc46b 100%); }
-.td-cover.cover-3 { background: linear-gradient(120deg, #5537dc 0%, #7457f5 48%, #a48dff 100%); }
-.td-cover-dot { position: absolute; border-radius: 50%; background: rgba(255, 255, 255, .13); }
-.td-cover-dot.d1 { width: 180px; height: 180px; right: -30px; top: -90px; }
-.td-cover-dot.d2 { width: 110px; height: 110px; right: 120px; top: -30px; background: rgba(255, 255, 255, .09); }
-.td-cover-dot.d3 { width: 70px; height: 70px; left: 42%; top: 18px; background: rgba(255, 255, 255, .08); }
+.td-cover { position: relative; height: 64px; overflow: hidden; background: #E9EEF7; }
 .td-hero-body { display: flex; align-items: flex-start; gap: 18px; padding: 0 24px; margin-top: -28px; position: relative; }
 .td-avatar {
   width: 76px; height: 76px; border-radius: 20px; flex-shrink: 0; border: 4px solid #fff; overflow: hidden;
   display: flex; align-items: center; justify-content: center; font-size: 30px; font-weight: 800; color: #fff;
-  box-shadow: 0 6px 18px rgba(24, 54, 112, .16); background: linear-gradient(135deg, #2f6bff, #6b9cff);
+  background: var(--primary);
 }
-.td-avatar.bg-1 { background: linear-gradient(135deg, #25b36b, #59d392); }
-.td-avatar.bg-2 { background: linear-gradient(135deg, #f08a1a, #ffb84d); }
-.td-avatar.bg-3 { background: linear-gradient(135deg, #6b4df6, #9c83ff); }
 .td-avatar img { width: 100%; height: 100%; object-fit: cover; }
 .td-hero-main { flex: 1; min-width: 0; padding-top: 36px; }
 .td-title-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
@@ -517,7 +503,7 @@ watch(() => route.query.tab, (v) => {
   border: none; background: transparent; color: #5e6d84; font-size: 13.5px; font-weight: 600; cursor: pointer; white-space: nowrap; transition: all .15s;
 }
 .td-tab:hover { color: #2f6bff; background: rgba(255, 255, 255, .65); }
-.td-tab.active { background: #fff; color: #2257d3; box-shadow: 0 2px 8px rgba(36, 71, 142, .1); font-weight: 700; }
+.td-tab.active { background: #fff; color: #2257d3; font-weight: 700; }
 .td-tab em { font-style: normal; font-size: 11.5px; font-weight: 700; min-width: 20px; height: 18px; padding: 0 5px; border-radius: 9px; background: #e4e9f2; color: #69788f; display: inline-flex; align-items: center; justify-content: center; font-variant-numeric: tabular-nums; }
 .td-tab.active em { background: #e7efff; color: #2f6bff; }
 
@@ -533,7 +519,6 @@ watch(() => route.query.tab, (v) => {
 .td-info-list > div:last-child { border-bottom: none; }
 .td-info-list dt { color: #8793a6; flex-shrink: 0; }
 .td-info-list dd { margin: 0; color: #26344d; font-weight: 600; text-align: right; word-break: break-word; }
-.td-info-link { width: 100%; }
 
 .td-md { font-size: 14px; line-height: 1.85; color: #3b4a62; word-break: break-word; overflow-x: auto; }
 .td-md :deep(h1), .td-md :deep(h2), .td-md :deep(h3), .td-md :deep(h4) { color: #17233d; font-weight: 800; margin: 16px 0 8px; line-height: 1.45; }
@@ -562,7 +547,7 @@ watch(() => route.query.tab, (v) => {
 /* 成员 */
 .td-members { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
 .td-member { display: flex; align-items: center; gap: 11px; padding: 11px 13px; border-radius: 13px; border: 1px solid #edf1f7; background: #fbfcfe; }
-.td-m-avatar { width: 36px; height: 36px; border-radius: 50%; background: linear-gradient(135deg, #e8efff, #dbe7ff); color: #3c66c4; font-size: 14px; font-weight: 800; display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
+.td-m-avatar { width: 36px; height: 36px; border-radius: 50%; background: var(--primary-50); color: var(--primary); font-size: 14px; font-weight: 800; display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
 .td-m-main { min-width: 0; flex: 1; }
 .td-m-name { font-size: 13.5px; font-weight: 700; color: #22304a; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .td-m-user { font-size: 11.5px; color: #98a4b6; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-top: 2px; }
@@ -598,15 +583,15 @@ watch(() => route.query.tab, (v) => {
 
 /* 训练 / 比赛 */
 .td-trainings, .td-contests { display: flex; flex-direction: column; gap: 10px; }
-.td-training, .td-contest { display: flex; align-items: center; gap: 16px; padding: 14px 16px; border: 1px solid #e9eef6; border-radius: 14px; background: #fcfdff; transition: border-color .15s, box-shadow .15s; }
-.td-training:hover, .td-contest:hover { border-color: #cfdef7; box-shadow: 0 6px 18px rgba(38, 72, 140, .07); }
+.td-training, .td-contest { display: flex; align-items: center; gap: 16px; padding: 14px 16px; border: 1px solid var(--line); border-radius: 14px; background: #fff; transition: border-color .15s, background .15s; }
+.td-training:hover, .td-contest:hover { border-color: #C7D4F5; background: #FBFCFE; }
 .td-training.clickable { cursor: pointer; }
 .td-training.clickable:focus-visible { outline: 2px solid #2f6bff; outline-offset: 2px; }
 .td-training-main, .td-contest-main { flex: 1; min-width: 0; }
 .td-training-title-row, .td-contest-title-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 4px; }
 .td-training h3, .td-contest h3 { margin: 0; font-size: 14.5px; font-weight: 800; color: #1c2b45; line-height: 1.45; }
 .td-cat { font-size: 11.5px; font-weight: 700; color: #2f5bc2; background: #eaf1ff; border-radius: 6px; padding: 2px 7px; }
-.td-training-desc { margin: 2px 0 8px; font-size: 12.5px; line-height: 1.65; color: #6e7d93; }
+.td-training-desc { margin: 2px 0 8px; font-size: 12.5px; line-height: 1.65; color: #6e7d93; display: -webkit-box; -webkit-line-clamp: 1; -webkit-box-orient: vertical; overflow: hidden; }
 .td-training-meta { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; font-size: 12px; color: #8996aa; }
 .td-training-meta span { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
 .td-ext-btn { display: inline-flex; align-items: center; gap: 4px; flex-shrink: 0; font-size: 12.5px; font-weight: 700; color: #2f6bff; text-decoration: none; padding: 7px 12px; border-radius: 9px; background: #eef4ff; white-space: nowrap; border: none; cursor: pointer; font-family: inherit; }

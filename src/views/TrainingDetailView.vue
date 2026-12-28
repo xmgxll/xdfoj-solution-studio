@@ -189,7 +189,7 @@ async function submitPassword() {
     showPassword.value = false
     showPasswordModal.value = false
     hasAccess.value = true
-    toast('训练密码验证成功')
+    toast('已解锁训练')
     await loadProblems()
   } catch (e) {
     if (e.code !== 'NEED_LOGIN') {
@@ -255,7 +255,7 @@ async function exportToPdf() {
     if (!ids.length) throw new Error('已选题目没有匹配到本地题号，无法导出')
     setSelected(ids)
     showExport.value = false
-    toast(`已选 ${ids.length} 道题，进入导出中心配置并导出 PDF`)
+    toast(`已选 ${ids.length} 题，进入导出中心`)
     router.push({ name: 'export' })
   } catch (e) {
     exportError.value = e.message || '准备导出 PDF 失败'
@@ -278,7 +278,7 @@ async function exportZip() {
     })
     downloadBlob(blob, filename)
     showExport.value = false
-    toast(`已导出 ${manifest?.counts?.problems ?? solvedSelectedCount.value} 道题的题解数据包 ${filename}`)
+    toast(`已导出题解数据包 ${filename}`)
   } catch (e) {
     exportError.value = e.message || '导出题解数据包失败'
   } finally {
@@ -312,16 +312,16 @@ watch(tid, (v, old) => {
       </a>
     </div>
 
-    <div v-if="!ojAuth.loaded" class="card td-state"><span class="spin"></span> 正在检查新东方 OJ 教师登录态…</div>
+    <div v-if="!ojAuth.loaded" class="card td-state"><span class="spin"></span> 正在检查教师登录态…</div>
 
     <div v-else-if="!ojAuth.loggedIn" class="card td-state td-login-gate">
       <div class="td-gate-icon"><Icon name="users" :size="26" /></div>
-      <h3>需要教师登录才能查看团队训练</h3>
-      <p>{{ ojAuth.error || '新东方 OJ 教师登录已失效或尚未登录。' }}</p>
+      <h3>需要教师登录</h3>
+      <p>{{ ojAuth.error || '教师登录已失效或尚未登录' }}</p>
       <button class="tm-btn tm-btn-primary" type="button" @click="goTeams">去教师登录</button>
     </div>
 
-    <div v-else-if="loading" class="card td-state"><span class="spin"></span> 正在读取训练信息…</div>
+    <div v-else-if="loading" class="card td-state"><span class="spin"></span> 正在读取训练…</div>
 
     <div v-else-if="error" class="card td-state td-login-gate">
       <div class="td-gate-icon err"><Icon name="alert-circle" :size="26" /></div>
@@ -345,10 +345,10 @@ watch(tid, (v, old) => {
               <span v-if="training.categoryName" class="tk-cat">{{ training.categoryName }}</span>
             </div>
             <div class="tk-under">
-              <span>训练编号 #{{ training.id }}</span>
-              <span v-if="gid || training.gid">所属团队 #{{ gid || training.gid }}</span>
+              <span>训练 #{{ training.id }}</span>
+              <span v-if="gid || training.gid">团队 #{{ gid || training.gid }}</span>
               <span><Icon name="user" :size="13" /> {{ authorName }}</span>
-              <span v-if="training.gmtModified"><Icon name="clock" :size="13" /> 更新于 {{ fmtFullDateTime(training.gmtModified) }}</span>
+              <span v-if="training.gmtModified"><Icon name="clock" :size="13" /> 更新 {{ fmtFullDateTime(training.gmtModified) }}</span>
             </div>
           </div>
           <div class="tk-hero-stats">
@@ -362,13 +362,13 @@ watch(tid, (v, old) => {
       <div v-if="!hasAccess" class="card tk-locked">
         <div class="tk-gate-icon"><Icon name="lock" :size="28" /></div>
         <h2>该训练已加密</h2>
-        <p class="tk-locked-sub">「{{ training.title }}」是{{ authInfo.label }}，输入教练提供的团队训练密码后即可查看训练简介与题目。</p>
+        <p class="tk-locked-sub">「{{ training.title }}」是{{ authInfo.label }}，输入密码后查看简介与题目</p>
         <button class="tm-btn tm-btn-primary tk-locked-btn" type="button" @click="openPasswordModal">
-          <Icon name="lock" :size="15" /> 输入团队训练密码
+          <Icon name="lock" :size="15" /> 输入训练密码
         </button>
         <div class="tk-gate-hint tk-locked-hint">
           <Icon name="info" :size="15" />
-          <span>训练密码由创建该训练的教练提供。验证通过后，新东方 OJ 账号会记住本次训练访问权限，无需重复输入。</span>
+          <span>验证后记住权限，下次不用再输</span>
         </div>
       </div>
 
@@ -380,7 +380,7 @@ watch(tid, (v, old) => {
             <div class="tk-md" v-html="descHtml"></div>
           </div>
           <button v-if="descLong" class="tk-desc-toggle" type="button" @click="descExpanded = !descExpanded">
-            {{ descExpanded ? '收起简介' : '展开完整简介' }}
+            {{ descExpanded ? '收起简介' : '展开简介' }}
             <Icon name="chevron-down" :size="14" :style="descExpanded ? 'transform: rotate(180deg)' : ''" />
           </button>
         </div>
@@ -389,7 +389,7 @@ watch(tid, (v, old) => {
           <div class="tk-toolbar">
             <div>
               <div class="tk-panel-title"><Icon name="code" :size="17" /> 训练题目 <em>{{ rows.length }}</em></div>
-              <div class="tk-panel-sub">勾选题目可批量导出题解文件；没有题解的题目可点击右侧「写题解」</div>
+              <div class="tk-panel-sub">勾选导出题解文件；未写题解可点「写题解」</div>
             </div>
             <button class="tm-btn tm-btn-primary tk-export-btn" type="button" :disabled="!selected.length || problemsLoading" @click="openExport">
               <Icon name="download" :size="15" /> 导出题解文件
@@ -397,7 +397,7 @@ watch(tid, (v, old) => {
             </button>
           </div>
 
-          <div v-if="problemsLoading" class="td-state tk-inner-state"><span class="spin"></span> 正在读取训练题目…</div>
+          <div v-if="problemsLoading" class="td-state tk-inner-state"><span class="spin"></span> 正在读取题目…</div>
 
           <div v-else-if="problemsError" class="tk-inline-err">
             <Icon name="alert-circle" :size="16" /> {{ problemsError }}
@@ -406,8 +406,8 @@ watch(tid, (v, old) => {
 
           <div v-else-if="!rows.length" class="td-empty-block">
             <div class="td-empty-icon"><Icon name="code" :size="24" /></div>
-            <h3>这个训练暂时没有题目</h3>
-            <p>训练题目可能还在准备中，可稍后刷新或前往新东方 OJ 查看。</p>
+            <h3>暂无题目</h3>
+            <p>稍后刷新，或到新东方 OJ 查看。</p>
           </div>
 
           <template v-else>
@@ -426,7 +426,7 @@ watch(tid, (v, old) => {
                     <th>题目</th>
                     <th class="tk-col-diff">难度</th>
                     <th class="tk-col-tags">标签</th>
-                    <th class="tk-col-sol">本地题解</th>
+                    <th class="tk-col-sol">题解</th>
                     <th class="tk-col-act">操作</th>
                   </tr>
                 </thead>
@@ -454,7 +454,7 @@ watch(tid, (v, old) => {
                     <td>
                       <span class="tk-sol-tag" :class="r.solutionCount ? 'has' : 'none'">
                         <template v-if="r.solutionCount">已写 {{ r.solutionCount }} 个解法</template>
-                        <template v-else>未写题解</template>
+                        <template v-else>未写</template>
                       </span>
                     </td>
                     <td class="tk-col-act">
@@ -470,8 +470,8 @@ watch(tid, (v, old) => {
               </table>
             </div>
             <div class="tk-foot">
-              <span>共 {{ rows.length }} 道题</span>
-              <span v-if="selected.length">已选 <b>{{ selected.length }}</b> 道 · 其中已有题解 <b>{{ solvedSelectedCount }}</b> 道<span v-if="unsolvedSelectedCount"> · 未写题解 {{ unsolvedSelectedCount }} 道</span></span>
+              <span>共 {{ rows.length }} 题</span>
+              <span v-if="selected.length">已选 <b>{{ selected.length }}</b> 题 · 已有题解 <b>{{ solvedSelectedCount }}</b><template v-if="unsolvedSelectedCount"> · 未写 {{ unsolvedSelectedCount }}</template></span>
               <span v-else>勾选题目后可导出题解文件</span>
             </div>
           </template>
@@ -480,13 +480,13 @@ watch(tid, (v, old) => {
     </template>
 
     <!-- 团队训练密码弹窗 -->
-    <Modal v-model="showPasswordModal" title="请输入团队训练密码" :close-on-mask="!gateLoading" @close="onPasswordModalClose">
+    <Modal v-model="showPasswordModal" title="输入训练密码" :close-on-mask="!gateLoading" @close="onPasswordModalClose">
       <div class="tk-gate">
         <div class="tk-gate-head">
           <div class="tk-gate-icon"><Icon name="lock" :size="24" /></div>
           <div class="tk-gate-copy">
             <div class="tk-gate-title">「{{ training?.title || '团队训练' }}」</div>
-            <p class="tk-gate-sub">这是{{ authInfo.label }}，请输入教练提供的训练密码后查看训练简介与题目。</p>
+            <p class="tk-gate-sub">这是{{ authInfo.label }}，输入教练给的密码</p>
           </div>
         </div>
         <form class="tk-pw-form" @submit.prevent="submitPassword">
@@ -497,7 +497,7 @@ watch(tid, (v, old) => {
               v-model="password"
               :type="showPassword ? 'text' : 'password'"
               name="training-password"
-              placeholder="请输入团队训练密码"
+              placeholder="输入训练密码"
               autocomplete="off"
               :disabled="gateLoading"
               aria-label="团队训练密码"
@@ -506,13 +506,13 @@ watch(tid, (v, old) => {
           </div>
           <button class="tm-btn tm-btn-primary tk-pw-submit" type="submit" :disabled="gateLoading">
             <span v-if="gateLoading" class="spin"></span>
-            {{ gateLoading ? '正在验证…' : '验证密码并进入训练' }}
+            {{ gateLoading ? '验证中…' : '验证并进入' }}
           </button>
         </form>
         <div v-if="gateError" class="tk-gate-err" role="alert"><Icon name="alert-circle" :size="15" /> {{ gateError }}</div>
         <div class="tk-gate-hint">
           <Icon name="info" :size="15" />
-          <span>训练密码由创建该训练的教练提供。验证通过后，新东方 OJ 账号会记住本次训练访问权限，无需重复输入。</span>
+          <span>验证后记住权限，下次不用再输</span>
         </div>
       </div>
     </Modal>
@@ -520,20 +520,20 @@ watch(tid, (v, old) => {
     <!-- 导出题解文件弹窗 -->
     <Modal v-model="showExport" title="导出题解文件" :close-on-mask="!exporting">
       <div class="ex-sum">
-        <div class="ex-sum-title">已选 {{ selectedRows.length }} 道题</div>
+        <div class="ex-sum-title">已选 {{ selectedRows.length }} 题</div>
         <div class="ex-chips">
           <span v-for="r in selectedRows.slice(0, 6)" :key="r.key" class="ex-chip"><b>{{ r.problemId }}</b> {{ r.title }}</span>
-          <span v-if="selectedRows.length > 6" class="ex-chip ex-chip-more">+{{ selectedRows.length - 6 }} 道</span>
+          <span v-if="selectedRows.length > 6" class="ex-chip ex-chip-more">+{{ selectedRows.length - 6 }} 题</span>
         </div>
       </div>
       <div class="ex-options">
         <button class="ex-opt" type="button" :disabled="!!exporting" @click="exportToPdf">
           <div class="ex-opt-icon blue"><Icon name="file-text" :size="22" /></div>
           <div class="ex-opt-text">
-            <div class="ex-opt-title">PDF 题解讲义 <span class="ex-opt-rec">推荐</span></div>
-            <div class="ex-opt-desc">进入导出中心，逐题勾选题面、思路与参考代码，配置版式后导出 / 打印 PDF。</div>
+            <div class="ex-opt-title">PDF 题解讲义</div>
+            <div class="ex-opt-desc">进入导出中心，选内容、排版后导出 PDF</div>
             <div class="ex-opt-note">
-              已有题解 {{ solvedSelectedCount }} 道<template v-if="unsolvedSelectedCount">，另有 {{ unsolvedSelectedCount }} 道暂无题解（PDF 中只含题面）</template>
+              已有题解 {{ solvedSelectedCount }} 道<template v-if="unsolvedSelectedCount">，{{ unsolvedSelectedCount }} 道仅含题面</template>
             </div>
           </div>
           <span v-if="exporting === 'pdf'" class="spin"></span>
@@ -543,10 +543,10 @@ watch(tid, (v, old) => {
           <div class="ex-opt-icon green"><Icon name="package" :size="22" /></div>
           <div class="ex-opt-text">
             <div class="ex-opt-title">题解数据包（.zip）</div>
-            <div class="ex-opt-desc">直接下载选中题目已有的题解数据（JSON），可用于备份或导入其他题解工坊。</div>
+            <div class="ex-opt-desc">下载已选题目的题解数据（JSON）</div>
             <div class="ex-opt-note">
-              <template v-if="solvedSelectedCount > 0">将打包已有题解的 {{ solvedSelectedCount }} 道题<template v-if="unsolvedSelectedCount">；暂无题解的 {{ unsolvedSelectedCount }} 道不会进包</template></template>
-              <template v-else>所选题目都还没有题解，请先写题解后再导出数据包</template>
+              <template v-if="solvedSelectedCount > 0">打包已有题解的 {{ solvedSelectedCount }} 道题<template v-if="unsolvedSelectedCount">；{{ unsolvedSelectedCount }} 道不进包</template></template>
+              <template v-else>所选题目暂无题解</template>
             </div>
           </div>
           <span v-if="exporting === 'zip'" class="spin"></span>
@@ -574,10 +574,10 @@ watch(tid, (v, old) => {
 }
 .tm-btn:hover { border-color: #b9c8e2; background: #f7f9fd; }
 .tm-btn:disabled { opacity: .5; cursor: not-allowed; }
-.tm-btn-primary { background: linear-gradient(135deg, #2f6bff, #4b86ff); border-color: transparent; color: #fff; box-shadow: 0 4px 14px rgba(47, 107, 255, .28); }
-.tm-btn-primary:hover { background: linear-gradient(135deg, #245de8, #3d78f5); border-color: transparent; }
-.tm-btn-soft { background: #eef4ff; border-color: transparent; color: #2559d6; }
-.tm-btn-soft:hover { background: #e3edff; border-color: transparent; }
+.tm-btn-primary { background: var(--primary); border-color: var(--primary); color: #fff; }
+.tm-btn-primary:hover { background: var(--primary-600); border-color: var(--primary-600); }
+.tm-btn-soft { background: var(--primary-50); border-color: transparent; color: var(--primary); }
+.tm-btn-soft:hover { background: #E3EBFF; border-color: transparent; }
 
 .td-state { display: flex; align-items: center; justify-content: center; gap: 10px; padding: 80px 24px; color: #68758a; font-size: 14px; border-radius: 18px; }
 .td-login-gate { flex-direction: column; text-align: center; gap: 8px; }
@@ -589,9 +589,7 @@ watch(tid, (v, old) => {
 /* ---------- 训练头部 ---------- */
 .tk-hero { border-radius: 18px; border: 1px solid #e7edf5; background: #fff; padding: 20px 22px; margin-bottom: 16px; }
 .tk-hero-main { display: flex; align-items: center; gap: 16px; }
-.tk-hero-icon { width: 58px; height: 58px; border-radius: 16px; flex-shrink: 0; display: flex; align-items: center; justify-content: center; color: #fff; background: linear-gradient(135deg, #2f6bff, #6b9cff); box-shadow: 0 6px 16px rgba(47, 107, 255, .22); }
-.tk-hero-icon.ic-Private { background: linear-gradient(135deg, #6b4df6, #9c83ff); box-shadow: 0 6px 16px rgba(107, 77, 246, .22); }
-.tk-hero-icon.ic-Protected { background: linear-gradient(135deg, #f08a1a, #ffb84d); box-shadow: 0 6px 16px rgba(240, 138, 26, .22); }
+.tk-hero-icon { width: 58px; height: 58px; border-radius: 14px; flex-shrink: 0; display: flex; align-items: center; justify-content: center; color: var(--primary); background: var(--primary-50); }
 .tk-hero-text { flex: 1; min-width: 0; }
 .tk-title-row { display: flex; align-items: center; gap: 9px; flex-wrap: wrap; }
 .tk-title-row h1 { margin: 0; font-size: 22px; font-weight: 800; color: #13203a; line-height: 1.35; letter-spacing: .2px; }
@@ -608,8 +606,8 @@ watch(tid, (v, old) => {
 .tk-hero-stats span { font-size: 11.5px; color: #8b97a9; }
 
 /* ---------- 未解锁占位与训练密码弹窗 ---------- */
-.tk-locked { max-width: 560px; margin: 34px auto 0; padding: 34px 36px 30px; border-radius: 22px; border: 1px solid #e7edf5; background: #fff; text-align: center; box-shadow: 0 16px 44px rgba(34, 65, 130, .08); }
-.tk-gate-icon { width: 64px; height: 64px; border-radius: 20px; margin: 0 auto 16px; display: flex; align-items: center; justify-content: center; flex-shrink: 0; color: #fff; background: linear-gradient(135deg, #5537dc, #7f63fa); box-shadow: 0 10px 24px rgba(85, 55, 220, .24); }
+.tk-locked { max-width: 560px; margin: 34px auto 0; padding: 34px 36px 30px; border-radius: 22px; border: 1px solid #e7edf5; background: #fff; text-align: center; }
+.tk-gate-icon { width: 64px; height: 64px; border-radius: 20px; margin: 0 auto 16px; display: flex; align-items: center; justify-content: center; flex-shrink: 0; color: var(--primary); background: var(--primary-50); }
 .tk-locked h2 { margin: 0 0 8px; font-size: 20px; font-weight: 800; color: #17233d; }
 .tk-locked-sub { margin: 0 auto 22px; font-size: 13.5px; line-height: 1.75; color: #6e7d93; max-width: 440px; }
 .tk-locked-btn { height: 42px; padding: 0 20px; font-size: 14px; border-radius: 11px; }
@@ -617,7 +615,7 @@ watch(tid, (v, old) => {
 
 .tk-gate { display: flex; flex-direction: column; gap: 14px; }
 .tk-gate-head { display: flex; align-items: center; gap: 14px; padding: 4px 0 2px; }
-.tk-gate-head .tk-gate-icon { width: 52px; height: 52px; border-radius: 15px; margin: 0; box-shadow: 0 7px 18px rgba(85, 55, 220, .2); }
+.tk-gate-head .tk-gate-icon { width: 52px; height: 52px; border-radius: 15px; margin: 0; }
 .tk-gate-head .tk-gate-icon :deep(svg) { width: 24px; height: 24px; }
 .tk-gate-copy { flex: 1; min-width: 0; }
 .tk-gate-title { font-size: 14.5px; font-weight: 800; color: #1c2b45; line-height: 1.5; word-break: break-word; }
@@ -640,7 +638,7 @@ watch(tid, (v, old) => {
 .tk-card-head :deep(svg) { color: #2f6bff; }
 .tk-desc-wrap { position: relative; overflow: hidden; }
 .tk-desc-wrap.collapsed { max-height: 190px; }
-.tk-desc-wrap.collapsed::after { content: ''; position: absolute; left: 0; right: 0; bottom: 0; height: 64px; background: linear-gradient(180deg, rgba(255,255,255,0), #fff); pointer-events: none; }
+.tk-desc-wrap.collapsed::after { display: none; }
 .tk-desc-toggle { margin-top: 10px; display: inline-flex; align-items: center; gap: 4px; border: none; background: #f2f6ff; color: #2f6bff; font-size: 12.5px; font-weight: 700; padding: 6px 12px; border-radius: 8px; cursor: pointer; }
 .tk-desc-toggle:hover { background: #e6efff; }
 .tk-md { font-size: 14px; line-height: 1.85; color: #3b4a62; word-break: break-word; overflow-x: auto; }
@@ -723,16 +721,15 @@ watch(tid, (v, old) => {
 .ex-chip b { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; color: #2f5bc2; margin-right: 4px; }
 .ex-chip-more { color: #7f8ea5; }
 .ex-options { display: flex; flex-direction: column; gap: 10px; }
-.ex-opt { display: flex; align-items: center; gap: 13px; width: 100%; text-align: left; padding: 14px 15px; border-radius: 13px; border: 1.5px solid #e4ebf5; background: #fff; cursor: pointer; transition: border-color .15s, box-shadow .15s, background .15s; }
-.ex-opt:hover:not(:disabled) { border-color: #a9c4ff; background: #fafcff; box-shadow: 0 4px 14px rgba(47, 107, 255, .08); }
+.ex-opt { display: flex; align-items: center; gap: 13px; width: 100%; text-align: left; padding: 14px 15px; border-radius: 13px; border: 1.5px solid #e4ebf5; background: #fff; cursor: pointer; transition: border-color .15s, background .15s; }
+.ex-opt:hover:not(:disabled) { border-color: #a9c4ff; background: #fafcff; }
 .ex-opt:disabled { cursor: not-allowed; }
 .ex-opt.disabled { opacity: .6; background: #fafbfd; }
 .ex-opt-icon { width: 44px; height: 44px; border-radius: 12px; flex-shrink: 0; display: flex; align-items: center; justify-content: center; }
-.ex-opt-icon.blue { background: #eaf1ff; color: #2f6bff; }
-.ex-opt-icon.green { background: #e8f8ef; color: #168a52; }
+.ex-opt-icon.blue { background: var(--primary-50); color: var(--primary); }
+.ex-opt-icon.green { background: #EAF6EF; color: #1D8A5B; }
 .ex-opt-text { flex: 1; min-width: 0; }
 .ex-opt-title { display: flex; align-items: center; gap: 6px; font-size: 14px; font-weight: 800; color: #1c2b45; margin-bottom: 3px; }
-.ex-opt-rec { font-size: 10.5px; font-weight: 700; color: #2f6bff; background: #eaf1ff; border-radius: 5px; padding: 1px 6px; }
 .ex-opt-desc { font-size: 12.5px; line-height: 1.6; color: #6c7b92; margin-bottom: 4px; }
 .ex-opt-note { font-size: 12px; color: #8a97aa; }
 .ex-opt-arrow { color: #9aabc2; flex-shrink: 0; }

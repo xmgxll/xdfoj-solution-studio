@@ -87,7 +87,7 @@ async function syncCatalogNow({ auto = false } = {}) {
       if (st.lastAdded > 0) {
         toast(`${auto ? '已自动同步' : '已同步'} OJ 题目：补登记 ${st.lastAdded} 道，题库共 ${state.problems.length} 道题`)
       } else if (!auto) {
-        toast(`OJ 题目已是最新（共 ${st.count} 道），没有需要补登记的题目`)
+        toast(`OJ 题目已是最新（共 ${st.count} 道）`)
       }
       return
     }
@@ -264,7 +264,7 @@ async function exportSelectedPackage() {
       include: { assets: true, notes: true }
     })
     downloadBlob(blob, filename)
-    toast(`已导出 ${manifest.counts.problems} 道题的数据包 ${filename}`)
+    toast(`已导出数据包 ${filename}`)
   } catch (e) {
     toast('导出失败：' + (e.message || e), 'error')
   } finally {
@@ -282,7 +282,7 @@ onBeforeUnmount(() => {
     <div class="page-head">
       <div>
         <h1 class="page-title">题库</h1>
-        <p class="page-sub">题目与题号自动同步自 XDFOJ · 共 {{ stats.total }} 道题，{{ stats.solTotal }} 个解法 · 题面实时获取不落库</p>
+        <p class="page-sub">XDFOJ 题库 · 共 {{ stats.total }} 道题</p>
       </div>
     </div>
 
@@ -352,7 +352,7 @@ onBeforeUnmount(() => {
             <span v-if="syncing" class="spin"></span><Icon v-else name="refresh" :size="14" />
             {{ syncing ? `正在同步 ${syncProgress.page}/${syncProgress.totalPages || '…'} 页…` : '同步全部 OJ 题目' }}
           </button>
-          <div class="sync-hint">进入题库自动同步 XDFOJ 全部题目（多页拉取）到本地数据库，只登记题号与目录信息（标题 / 难度 / 知识点）；完整题面仍实时获取、不落库</div>
+          <div class="sync-hint">只同步题号与目录，题面实时获取</div>
           <router-link to="/settings" class="sync-link">同步与 API 设置 <Icon name="arrow-right" :size="13" /></router-link>
         </div>
       </aside>
@@ -361,35 +361,31 @@ onBeforeUnmount(() => {
       <section class="main-col">
         <div class="stats-grid">
           <div class="card stat-card">
-            <div class="stat-ic blue"><Icon name="book-open" :size="20" /></div>
+            <div class="stat-ic"><Icon name="book-open" :size="20" /></div>
             <div>
               <div class="stat-num">{{ stats.total }}</div>
               <div class="stat-label">题目总数</div>
-              <div class="stat-sub">自动同步自 XDFOJ 题库</div>
             </div>
           </div>
           <div class="card stat-card">
-            <div class="stat-ic green"><Icon name="edit" :size="20" /></div>
+            <div class="stat-ic"><Icon name="edit" :size="20" /></div>
             <div>
               <div class="stat-num">{{ stats.withSol }}</div>
               <div class="stat-label">已有题解</div>
-              <div class="stat-sub">占比 {{ stats.pct }}%</div>
             </div>
           </div>
           <div class="card stat-card">
-            <div class="stat-ic purple"><Icon name="layers" :size="20" /></div>
+            <div class="stat-ic"><Icon name="layers" :size="20" /></div>
             <div>
               <div class="stat-num">{{ stats.solTotal }}</div>
               <div class="stat-label">解法总数</div>
-              <div class="stat-sub">平均 {{ stats.avg }} 种 / 题</div>
             </div>
           </div>
           <div class="card stat-card">
-            <div class="stat-ic orange"><Icon name="download" :size="20" /></div>
+            <div class="stat-ic"><Icon name="download" :size="20" /></div>
             <div>
               <div class="stat-num">{{ stats.monthExports }}</div>
               <div class="stat-label">本月导出</div>
-              <div class="stat-sub">A4 讲义 / 数据包</div>
             </div>
           </div>
         </div>
@@ -462,13 +458,13 @@ onBeforeUnmount(() => {
                   </td>
                   <td>
                     <span class="sol-pill" :class="{ zero: !(solutionsByProblem.get(p.id) || []).length }">
-                      {{ (solutionsByProblem.get(p.id) || []).length }} 个解法
+                      {{ (solutionsByProblem.get(p.id) || []).length }}
                     </span>
                   </td>
                   <td class="time-cell">{{ p.updatedAt ? fmtTime(p.updatedAt) : '—' }}</td>
                   <td @click.stop>
-                    <button class="btn btn-sm btn-soft action-btn" type="button" @click="openEdit(p)">
-                      {{ (solutionsByProblem.get(p.id) || []).length ? '编辑题解' : '写题解' }}<Icon v-if="!(solutionsByProblem.get(p.id) || []).length" name="arrow-right" :size="13" />
+                    <button class="btn btn-sm action-btn" type="button" @click="openEdit(p)">
+                      {{ (solutionsByProblem.get(p.id) || []).length ? '编辑题解' : '写题解' }}
                     </button>
                   </td>
                 </tr>
@@ -492,15 +488,15 @@ onBeforeUnmount(() => {
               <a class="pc-title" href="#" @click.prevent.stop="openEdit(p)">{{ titleOf(p) }}</a>
               <div class="pc-tags">
                 <span v-for="t in tagsOf(p).slice(0, 3)" :key="t" class="chip static">{{ t }}</span>
-                <span v-if="!tagsOf(p).length" class="muted" style="font-size: 12px">暂无知识点</span>
+                <span v-if="!tagsOf(p).length" class="muted" style="font-size: 12px">—</span>
               </div>
               <div class="pc-meta">
-                <span class="sol-pill" :class="{ zero: !(solutionsByProblem.get(p.id) || []).length }">{{ (solutionsByProblem.get(p.id) || []).length }} 个解法</span>
+                <span class="sol-pill" :class="{ zero: !(solutionsByProblem.get(p.id) || []).length }">{{ (solutionsByProblem.get(p.id) || []).length }}</span>
                 <span class="muted">{{ p.updatedAt ? fmtTime(p.updatedAt) + ' 更新' : '尚未编辑' }}</span>
               </div>
               <div class="row pc-actions" @click.stop>
-                <button class="btn btn-sm btn-soft grow" type="button" @click="openEdit(p)">
-                  {{ (solutionsByProblem.get(p.id) || []).length ? '编辑题解' : '写题解' }}<Icon v-if="!(solutionsByProblem.get(p.id) || []).length" name="arrow-right" :size="13" />
+                <button class="btn btn-sm action-btn grow" type="button" @click="openEdit(p)">
+                  {{ (solutionsByProblem.get(p.id) || []).length ? '编辑题解' : '写题解' }}
                 </button>
               </div>
             </div>
@@ -541,13 +537,13 @@ onBeforeUnmount(() => {
     <!-- 底部悬浮操作条 -->
     <transition name="bar">
       <div v-if="state.selectedIds.length" class="float-bar">
-        <span class="fb-count"><b>{{ state.selectedIds.length }}</b> 道题已选</span>
+        <span class="fb-count">已选 <b>{{ state.selectedIds.length }}</b> 题</span>
         <div class="fb-sep"></div>
-        <button class="fb-btn primary" type="button" @click="goExport"><Icon name="download" :size="15" /> 导出 PDF 题解</button>
+        <button class="fb-btn primary" type="button" @click="goExport"><Icon name="download" :size="15" /> 导出 PDF</button>
         <button class="fb-btn" type="button" :disabled="exportingPkg" @click="exportSelectedPackage">
           <span v-if="exportingPkg" class="spin"></span><Icon v-else name="package" :size="15" /> 导出数据包
         </button>
-        <button class="fb-btn ghost" type="button" @click="clearSelection"><Icon name="x" :size="15" /> 清除选择</button>
+        <button class="fb-btn ghost" type="button" @click="clearSelection"><Icon name="x" :size="15" /> 取消选择</button>
       </div>
     </transition>
   </div>
@@ -596,14 +592,10 @@ onBeforeUnmount(() => {
 .main-col { display: flex; flex-direction: column; gap: 18px; min-width: 0; }
 .stats-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; }
 .stat-card { display: flex; align-items: center; gap: 14px; padding: 16px 18px; }
-.stat-ic { width: 44px; height: 44px; border-radius: 12px; display: flex; align-items: center; justify-content: center; flex: none; }
-.stat-ic.blue { background: var(--primary-50); color: var(--primary); }
-.stat-ic.green { background: var(--green-bg); color: var(--green); }
-.stat-ic.purple { background: var(--purple-bg); color: var(--purple); }
-.stat-ic.orange { background: var(--orange-bg); color: var(--orange); }
+.stat-ic { width: 44px; height: 44px; border-radius: 12px; display: flex; align-items: center; justify-content: center; flex: none; background: #F2F4F8; color: #667085; }
+.stat-card:first-child .stat-ic { background: var(--primary-50); color: var(--primary); }
 .stat-num { font-size: 24px; font-weight: 800; line-height: 1.1; letter-spacing: -.5px; font-variant-numeric: tabular-nums; }
 .stat-label { font-size: 13px; font-weight: 600; color: var(--ink-2); margin-top: 2px; }
-.stat-sub { font-size: 11.5px; color: var(--ink-3); margin-top: 1px; }
 
 .table-card { overflow: visible; }
 .toolbar { display: flex; align-items: center; gap: 12px; padding: 14px 18px; border-bottom: 1px solid var(--line-2); flex-wrap: wrap; }
@@ -630,9 +622,10 @@ onBeforeUnmount(() => {
   display: inline-flex; align-items: center; height: 24px; padding: 0 9px; border-radius: 7px;
   background: var(--primary-50); color: var(--primary); font-size: 12px; font-weight: 700; white-space: nowrap;
 }
-.sol-pill.zero { background: #F4F6FA; color: var(--ink-3); }
+.sol-pill.zero { background: transparent; color: #A0A9B8; padding: 0 2px; font-weight: 600; }
 .time-cell { font-size: 12.5px; color: var(--ink-2); white-space: nowrap; font-variant-numeric: tabular-nums; }
-.action-btn { height: 31px; padding: 0 12px; white-space: nowrap; gap: 4px; }
+.action-btn { height: 31px; padding: 0 12px; white-space: nowrap; gap: 4px; background: #fff; border: 1px solid var(--line); color: var(--ink); font-weight: 600; }
+.action-btn:hover { border-color: #C7D4F5; color: var(--primary); background: #F7F9FF; }
 
 /* 分页 */
 .pager {
@@ -645,8 +638,8 @@ onBeforeUnmount(() => {
 /* 网格 */
 .grid-wrap { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 14px; padding: 18px; }
 .prob-card { border: 1px solid var(--line); border-radius: 14px; padding: 14px 15px; background: #fff; cursor: pointer; transition: all .15s; display: flex; flex-direction: column; gap: 9px; }
-.prob-card:hover { border-color: #C7D4F5; box-shadow: 0 8px 22px rgba(27, 36, 55, .07); transform: translateY(-1px); }
-.prob-card.selected { border-color: var(--primary); background: #F6F9FF; box-shadow: 0 0 0 3px rgba(61, 99, 245, .08); }
+.prob-card:hover { border-color: #C7D4F5; }
+.prob-card.selected { border-color: var(--primary); background: #F6F9FF; }
 .pc-title { font-weight: 800; font-size: 15px; line-height: 1.4; }
 .pc-title:hover { color: var(--primary); }
 .pc-tags { display: flex; gap: 5px; flex-wrap: wrap; min-height: 24px; }
@@ -661,8 +654,8 @@ onBeforeUnmount(() => {
 .float-bar {
   position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); z-index: 60;
   display: flex; align-items: center; gap: 6px; padding: 9px 12px 9px 20px;
-  background: #0F172A; color: #E2E8F0; border-radius: 16px;
-  box-shadow: 0 18px 44px rgba(15, 23, 42, .38); white-space: nowrap;
+  background: #141C2E; color: #E2E8F0; border-radius: 14px;
+  box-shadow: 0 10px 28px rgba(15, 23, 42, .16); white-space: nowrap;
 }
 .fb-count { font-size: 13.5px; color: #CBD5E1; }
 .fb-count b { color: #fff; font-size: 15px; margin-right: 2px; }
@@ -674,7 +667,7 @@ onBeforeUnmount(() => {
 }
 .fb-btn:hover { background: rgba(255, 255, 255, .16); color: #fff; }
 .fb-btn.primary { background: var(--primary); color: #fff; }
-.fb-btn.primary:hover { background: #4D70FF; }
+.fb-btn.primary:hover { background: var(--primary-600); }
 .fb-btn.ghost { background: transparent; color: #94A3B8; }
 .fb-btn.ghost:hover { color: #fff; background: rgba(255, 255, 255, .08); }
 .bar-enter-active, .bar-leave-active { transition: opacity .2s, transform .2s; }

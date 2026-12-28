@@ -64,9 +64,6 @@ function coverHtml(job, ctx) {
   const { layout, probCount, solCount, tags } = ctx
   return `
   <section class="cover-page doc">
-    <div class="cover-deco c1"></div>
-    <div class="cover-deco c2"></div>
-    <div class="cover-deco c3"></div>
     <div class="cover-inner">
       <div class="cover-top">
         <div class="cover-brand">

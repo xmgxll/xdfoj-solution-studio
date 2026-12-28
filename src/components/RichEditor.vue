@@ -9,7 +9,7 @@ import { uid } from '../lib/utils'
 const props = defineProps({
   modelValue: { type: String, default: '' },
   height: { type: String, default: '480px' },
-  placeholder: { type: String, default: '像用 Word 一样排版：标题、加粗、列表、图片、表格；公式直接输入 $x^2$ 即可保留…' }
+  placeholder: { type: String, default: '写解题思路（支持标题、列表、图片、表格）' }
 })
 const emit = defineEmits(['update:modelValue'])
 

@@ -11,16 +11,14 @@ import Modal from '../components/Modal.vue'
 const router = useRouter()
 
 const TEMPLATES = {
-  student: { label: '学生版', desc: '题面 + 样例 + 思路 + 复杂度 + 代码', flags: { info: 1, desc: 1, io: 1, samples: 1, hint: 0, idea: 1, complexity: 1, code: 1, notes: 0 } },
-  full: { label: '完整版', desc: '包含提示、易错点在内的全部内容', flags: { info: 1, desc: 1, io: 1, samples: 1, hint: 1, idea: 1, complexity: 1, code: 1, notes: 1 } },
-  ideaOnly: { label: '仅题解', desc: '只保留题目信息与题解，不含题面', flags: { info: 1, desc: 0, io: 0, samples: 0, hint: 0, idea: 1, complexity: 1, code: 1, notes: 0 } }
+  student: { label: '学生版', desc: '题面 + 思路 + 代码', flags: { info: 1, desc: 1, io: 1, samples: 1, hint: 0, idea: 1, complexity: 1, code: 1, notes: 0 } },
+  full: { label: '完整版', desc: '含提示与易错点', flags: { info: 1, desc: 1, io: 1, samples: 1, hint: 1, idea: 1, complexity: 1, code: 1, notes: 1 } },
+  ideaOnly: { label: '仅题解', desc: '不含题面', flags: { info: 1, desc: 0, io: 0, samples: 0, hint: 0, idea: 1, complexity: 1, code: 1, notes: 0 } }
 }
 const STMT_KEYS = ['info', 'desc', 'io', 'samples', 'hint']
 const SOL_KEYS = ['idea', 'complexity', 'code', 'notes']
 const STMT_LABELS = { info: '题目信息', desc: '题目描述', io: '输入 / 输出描述', samples: '样例', hint: '提示 / 数据范围' }
 const SOL_LABELS = { idea: '解题思路', complexity: '复杂度', code: '参考代码', notes: '易错点 / 老师备注' }
-const STMT_HINTS = { info: '题号 · 难度 · 时间 / 内存限制', desc: '题目描述正文', io: '输入描述与输出描述', samples: '样例输入 / 输出', hint: '提示与数据范围' }
-const SOL_HINTS = { idea: '思路正文，含公式与图片', complexity: '时间复杂度 / 空间复杂度', code: 'C++ / Python 参考代码', notes: '老师备注（黄色提示框）' }
 
 /* ---------- 基础数据 ---------- */
 
@@ -375,7 +373,7 @@ function exportPdf() {
   writeLS('studio:exportHistory', history.slice(0, 20))
   const w = window.open('/print?run=1', '_blank')
   if (!w) toast('浏览器拦截了新窗口，请允许本页弹出窗口后重试', 'error')
-  else toast('已打开排版窗口，在打印对话框中选择「另存为 PDF」')
+  else toast('已打开打印窗口，选择「另存为 PDF」')
 }
 
 /* ---------- 步骤条 ---------- */
@@ -405,13 +403,13 @@ onBeforeUnmount(() => {
     <div class="page-head">
       <div>
         <h1 class="page-title">导出中心</h1>
-        <p class="page-sub">逐题勾选要导出的内容，右侧实时预览 A4 讲义，一键导出 PDF</p>
+        <p class="page-sub">勾选内容，右侧实时预览 A4 讲义</p>
       </div>
       <div class="row wrap head-actions">
-        <span class="sel-pill">已选 <b>{{ selectedProblems.length }}</b> 道题</span>
-        <button class="btn" type="button" :disabled="!selectedProblems.length" @click="openPresetModal"><Icon name="save" :size="15" /> 保存为预设</button>
+        <span class="sel-pill">已选 <b>{{ selectedProblems.length }}</b> 题</span>
+        <button class="btn" type="button" :disabled="!selectedProblems.length" @click="openPresetModal"><Icon name="save" :size="15" /> 存为预设</button>
         <button class="btn btn-soft" type="button" :disabled="!selectedProblems.length || previewing" @click="refreshPreview">
-          <span v-if="previewing" class="spin"></span><Icon v-else name="refresh" :size="15" /> 生成预览
+          <span v-if="previewing" class="spin"></span><Icon v-else name="refresh" :size="15" /> 刷新预览
         </button>
         <button class="btn btn-primary" type="button" :disabled="!selectedProblems.length" @click="exportPdf"><Icon name="download" :size="16" /> 导出 PDF</button>
       </div>
@@ -421,17 +419,17 @@ onBeforeUnmount(() => {
     <div class="card steps">
       <div class="step" :class="{ on: step === 1, done: step > 1 }" @click="goProblems">
         <span class="step-n"><Icon v-if="step > 1" name="check" :size="14" /><template v-else>1</template></span>
-        <div><b>选择题目</b><span>在题库中勾选需要导出的题目</span></div>
+        <div><b>选择题目</b><span>在题库勾选题目</span></div>
       </div>
       <Icon name="chevron-right" :size="16" class="step-sep" />
       <div class="step" :class="{ on: step === 2, done: step > 2 }">
         <span class="step-n"><Icon v-if="step > 2" name="check" :size="14" /><template v-else>2</template></span>
-        <div><b>内容与版式</b><span>逐题勾选内容块，调整封面与页眉</span></div>
+        <div><b>内容与版式</b><span>勾选内容，调整封面与页眉</span></div>
       </div>
       <Icon name="chevron-right" :size="16" class="step-sep" />
       <div class="step" :class="{ on: step === 3 }">
         <span class="step-n">3</span>
-        <div><b>预览并导出</b><span>确认排版后导出 A4 PDF 发给学生</span></div>
+        <div><b>预览并导出</b><span>确认排版，导出 A4 PDF</span></div>
       </div>
       <div class="grow"></div>
       <div class="steps-meta">
@@ -443,9 +441,9 @@ onBeforeUnmount(() => {
     <!-- 未选题目 -->
     <div v-if="!selectedProblems.length" class="card empty" style="margin-top: 18px">
       <div class="empty-ic"><Icon name="download" :size="26" /></div>
-      <h3>还没有选择要导出的题目</h3>
-      <p>回到题库勾选题目（可以多选），再回来配置每题要导出的内容。</p>
-      <button class="btn btn-primary" type="button" style="margin-top: 12px" @click="goProblems"><Icon name="book-open" :size="16" /> 去题库选择题目</button>
+      <h3>还没有选题</h3>
+      <p>在题库勾选题目后，回到这里配置导出内容。</p>
+      <button class="btn btn-primary" type="button" style="margin-top: 12px" @click="goProblems"><Icon name="book-open" :size="16" /> 去题库选题</button>
     </div>
 
     <!-- 主体两栏 -->
@@ -455,7 +453,7 @@ onBeforeUnmount(() => {
         <div class="tree-head">
           <div>
             <div class="card-title">导出内容</div>
-            <div class="card-sub">点击题号可展开 / 收起；勾选父项可整题或整个解法全选</div>
+            <div class="card-sub">点题号展开 · 勾选父项全选</div>
           </div>
           <div class="row tree-tools">
             <button class="link-btn" type="button" @click="selectAllBlocks">全选</button>
@@ -504,7 +502,6 @@ onBeforeUnmount(() => {
                       <Icon v-if="blocks[p.id]?.[k]" name="check" />
                     </button>
                     <span class="leaf-label">{{ STMT_LABELS[k] }}</span>
-                    <span class="leaf-hint ellipsis">{{ STMT_HINTS[k] }}</span>
                   </div>
                 </div>
               </div>
@@ -525,21 +522,19 @@ onBeforeUnmount(() => {
                       <Icon v-if="blocks[p.id]?.solutions?.[s.id]?.[k]" name="check" />
                     </button>
                     <span class="leaf-label">{{ SOL_LABELS[k] }}</span>
-                    <span class="leaf-hint ellipsis">{{ SOL_HINTS[k] }}</span>
                   </div>
                 </div>
               </div>
 
               <div v-if="!solutionsOf(p.id).length" class="no-sol">
-                <Icon name="info" :size="14" /> 这道题还没有题解，只会导出已勾选的题面内容
+                <Icon name="info" :size="14" /> 暂无题解，只导出题面
               </div>
             </div>
           </div>
         </div>
 
         <div class="tree-foot">
-          <span><Icon name="file-text" :size="14" /> 共 {{ selectedProblems.length }} 道题 · {{ chosenCount }} 个内容块</span>
-          <span class="muted">内容改动后右侧预览会自动刷新</span>
+          <span><Icon name="file-text" :size="14" /> 共 {{ selectedProblems.length }} 题 · {{ chosenCount }} 个内容块</span>
         </div>
       </section>
 
@@ -551,7 +546,7 @@ onBeforeUnmount(() => {
             <div class="card-sub">{{ layout.lectureTitle }} · {{ pageCount ? `共 ${pageCount} 页` : '排版中…' }}</div>
           </div>
           <div class="row" style="gap: 8px">
-            <span class="pv-tip">按 A4 实际尺寸缩放预览，导出时自动适配分页</span>
+            <span class="pv-tip">按 A4 尺寸预览</span>
             <button class="btn btn-icon btn-ghost" type="button" title="刷新预览" @click="refreshPreview"><Icon name="refresh" :size="16" /></button>
           </div>
         </div>
@@ -564,7 +559,7 @@ onBeforeUnmount(() => {
           ></iframe>
           <div v-if="previewing" class="pv-loading">
             <span class="spin"></span>
-            <span>正在排版分页…</span>
+            <span>正在排版…</span>
           </div>
         </div>
       </section>
@@ -573,11 +568,11 @@ onBeforeUnmount(() => {
     <!-- 弹窗 -->
     <LayoutDialog v-model="showLayout" :layout="layout" @save="applyLayout" />
 
-    <Modal v-model="showPresetModal" title="保存为预设">
+    <Modal v-model="showPresetModal" title="存为预设">
       <div class="field">
         <label>预设名称</label>
         <input v-model="presetName" class="input" placeholder="如：CSP-J 学生版" @keyup.enter="confirmSavePreset" />
-        <span class="field-tip">预设会保存当前每道题的勾选情况与封面版式，仅保存在本机浏览器中，下次一键套用。</span>
+        <span class="field-tip">保存当前勾选与封面版式，存本机浏览器，下次一键套用。</span>
       </div>
       <template #footer>
         <button class="btn" type="button" @click="showPresetModal = false">取消</button>
@@ -598,7 +593,7 @@ onBeforeUnmount(() => {
 .step { display: flex; align-items: center; gap: 10px; padding: 6px 8px; border-radius: 10px; cursor: default; }
 .step:first-child { cursor: pointer; }
 .step-n { width: 28px; height: 28px; border-radius: 50%; background: #EEF1F7; color: var(--ink-3); font-weight: 800; font-size: 13px; display: flex; align-items: center; justify-content: center; flex: none; }
-.step.on .step-n { background: var(--primary); color: #fff; box-shadow: 0 4px 10px rgba(61, 99, 245, .3); }
+.step.on .step-n { background: var(--primary); color: #fff; }
 .step.done .step-n { background: var(--green-bg); color: var(--green); }
 .step b { display: block; font-size: 13.5px; line-height: 1.3; }
 .step.on b { color: var(--primary); }
@@ -636,7 +631,6 @@ onBeforeUnmount(() => {
 .leaf .ck.sm, .ck.sm { width: 16px; height: 16px; border-radius: 5px; }
 .ck.sm .ic { width: 11px; height: 11px; }
 .leaf-label { font-size: 13px; font-weight: 600; color: var(--ink); white-space: nowrap; }
-.leaf-hint { font-size: 11.5px; color: var(--ink-3); margin-left: auto; padding-left: 8px; }
 
 .sol-row .leaf-group-label { color: var(--primary); }
 .sol-head-row { display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 6px; margin: 2px -6px 2px -6px; background: var(--primary-50); border-radius: 8px; }
@@ -653,7 +647,7 @@ onBeforeUnmount(() => {
 .pv-tip { font-size: 11.5px; color: var(--ink-3); white-space: nowrap; }
 .pv-stage { position: relative; flex: 1; min-height: 0; background: #E9EDF5; }
 .pv-frame { width: 100%; height: 100%; border: 0; display: block; }
-.pv-loading { position: absolute; inset: 0; background: rgba(233, 237, 245, .72); backdrop-filter: blur(2px); display: flex; align-items: center; justify-content: center; gap: 10px; font-weight: 600; color: var(--ink-2); font-size: 13.5px; }
+.pv-loading { position: absolute; inset: 0; background: rgba(233, 237, 245, .78); display: flex; align-items: center; justify-content: center; gap: 10px; font-weight: 600; color: var(--ink-2); font-size: 13.5px; }
 
 @media (max-width: 1180px) {
   .export-layout { grid-template-columns: 1fr; }

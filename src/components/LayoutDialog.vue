@@ -58,7 +58,7 @@ function save() {
         <input v-model="f.date" class="input" placeholder="如：2026 年 12 月" />
       </div>
       <div class="field">
-        <label>水印文字（留空则不显示水印）</label>
+        <label>水印（留空不显示）</label>
         <input v-model="f.watermark" class="input" placeholder="内部资料" />
       </div>
       <div class="field span2">
@@ -73,11 +73,11 @@ function save() {
       </label>
       <label class="toggle-row">
         <button class="switch" :class="{ on: f.showToc }" type="button" role="switch" :aria-checked="f.showToc" @click="f.showToc = !f.showToc"></button>
-        <div><b>生成目录</b><span>按题目列出解法子项，自动回填页码</span></div>
+        <div><b>生成目录</b><span>按题目列出解法，自动填页码</span></div>
       </label>
       <label class="toggle-row">
         <button class="switch" :class="{ on: f.showLinks }" type="button" role="switch" :aria-checked="f.showLinks" @click="f.showLinks = !f.showLinks"></button>
-        <div><b>显示 OJ 原题链接</b><span>题目信息中附带 XDFOJ 题目链接（纸面打印后也可扫码/输入查看）</span></div>
+        <div><b>显示 OJ 原题链接</b><span>题目信息中附带 XDFOJ 链接</span></div>
       </label>
     </div>
     <template #footer>
