@@ -2,8 +2,8 @@
 import { ref, reactive, computed, watch, onMounted, onBeforeUnmount } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import {
-  state, solutionsByProblem, solutionsOf, toggleSelected, setSelected, clearSelection, isSelected,
-  deleteProblem, toast, statementEntryOf, statementOf, catalogOf, reloadState
+  state, solutionsByProblem, toggleSelected, setSelected, clearSelection, isSelected,
+  toast, statementEntryOf, statementOf, catalogOf, reloadState
 } from '../lib/store'
 import { DIFFICULTIES, DIFF_COLORS, diffBadgeClass, fmtTime, readLS, writeLS, downloadBlob, pad2 } from '../lib/utils'
 import { exportPackage } from '../lib/package'
@@ -11,7 +11,6 @@ import { ensureCatalog, syncCatalog, getCatalogStatus } from '../lib/api'
 import Icon from '../components/Icon.vue'
 import ProblemFormModal from '../components/ProblemFormModal.vue'
 import ImportOjModal from '../components/ImportOjModal.vue'
-import Modal from '../components/Modal.vue'
 
 const router = useRouter()
 const route = useRoute()
@@ -32,7 +31,6 @@ const showForm = ref(false)
 const editingProblem = ref(null)
 const showImport = ref(false)
 const openMenuId = ref(null)
-const deleting = ref(null)
 const exportingPkg = ref(false)
 
 /* ---------- 自动同步 XDFOJ 全部题目（服务端多页拉取 → 本地硬盘数据库登记题号） ---------- */
@@ -272,17 +270,6 @@ function openForm(p) {
 
 function onFormSaved() {
   editingProblem.value = null
-}
-
-function askDelete(p) {
-  openMenuId.value = null
-  deleting.value = p
-}
-async function confirmDelete() {
-  if (!deleting.value) return
-  const p = deleting.value
-  deleting.value = null
-  await deleteProblem(p.id)
 }
 
 function goExport() {
@@ -525,7 +512,6 @@ onBeforeUnmount(() => {
                         <div v-if="openMenuId === p.id" class="dropdown" @click.stop>
                           <button type="button" @click="openForm(p)"><Icon name="edit" :size="15" /> 编辑题目信息</button>
                           <button type="button" @click="openEdit(p)"><Icon name="file-text" :size="15" /> 打开题解编辑</button>
-                          <button type="button" class="danger" @click="askDelete(p)"><Icon name="trash" :size="15" /> 删除题目</button>
                         </div>
                       </div>
                     </div>
@@ -613,17 +599,6 @@ onBeforeUnmount(() => {
     <!-- 弹窗 -->
     <ProblemFormModal v-model="showForm" :problem="editingProblem" @saved="onFormSaved" />
     <ImportOjModal v-model="showImport" @done="() => {}" />
-
-    <Modal :model-value="!!deleting" title="删除题目" @update:model-value="deleting = null">
-      <p style="margin: 0; line-height: 1.7">
-        确定删除题目 <b>{{ deleting ? titleOf(deleting) : '' }}</b> 吗？<br />
-        <span class="muted">该题下的 {{ deleting ? solutionsOf(deleting.id).length : 0 }} 个解法也会一并删除，操作不可恢复。</span>
-      </p>
-      <template #footer>
-        <button class="btn" type="button" @click="deleting = null">取消</button>
-        <button class="btn btn-danger" type="button" @click="confirmDelete"><Icon name="trash" :size="15" /> 确认删除</button>
-      </template>
-    </Modal>
   </div>
 </template>
 
