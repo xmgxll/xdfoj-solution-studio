@@ -42,7 +42,11 @@ function ensureStatement() {
 }
 watch(() => [problem.value?.id, problem.value?.ojId], ensureStatement, { immediate: true })
 const activeIdx = ref(0)
-const activeSolution = computed(() => solutions.value[activeIdx.value] || solutions.value[0] || null)
+// 新解法草稿：只有用户真正写下内容后才落库，避免点开「写题解」或「添加解法」就留下空记录
+const draft = ref(false)
+const isDraft = computed(() => draft.value || !solutions.value.length)
+const activeSolution = computed(() => (isDraft.value ? null : solutions.value[activeIdx.value] || null))
+const draftDefaultTitle = () => `解法 ${solutions.value.length + 1}`
 
 const editorMode = ref(readLS('studio:editorMode', 'markdown'))
 const savedText = ref('已自动保存')
@@ -62,22 +66,23 @@ const form = reactive({
 let loadingForm = false
 let dirty = false
 let saveTimer = null
-let ensuredFor = ''
 
-function ensureSolution() {
-  if (!state.ready) return
-  const p = problem.value
-  if (!p) return
-  if (ensuredFor === p.id) return
-  ensuredFor = p.id
-  if (!solutionsOf(p.id).length) {
-    addSolution(p.id, { title: '解法 1' }).then(() => { activeIdx.value = 0 })
-  } else {
-    activeIdx.value = 0
-  }
+function loadDraft() {
+  loadingForm = true
+  form.title = draftDefaultTitle()
+  form.tags = []
+  form.ideaMd = ''
+  form.timeComplexity = ''
+  form.spaceComplexity = ''
+  form.notes = ''
+  form.includeNotesInPdf = false
+  form.codes = [{ id: uid('code'), lang: 'cpp', code: '' }]
+  tagInput.value = ''
+  tagEditOpen.value = false
+  savedText.value = '尚未保存'
+  dirty = false
+  nextTick(() => { loadingForm = false })
 }
-
-watch(() => [state.ready, problem.value?.id], ensureSolution, { immediate: true })
 
 function setMode(m) {
   if (editorMode.value === m) return
@@ -92,7 +97,7 @@ function md(text) {
 /* ---------- 表单装载与自动保存 ---------- */
 
 function loadForm(sol) {
-  if (!sol) return
+  draft.value = false
   loadingForm = true
   form.title = sol.title || ''
   form.tags = [...(sol.tags || [])]
@@ -111,10 +116,18 @@ function loadForm(sol) {
   nextTick(() => { loadingForm = false })
 }
 
-watch(() => activeSolution.value?.id, (id) => {
-  if (id) loadForm(activeSolution.value)
-  else { loadingForm = true; form.title = ''; form.tags = []; form.ideaMd = ''; form.timeComplexity = ''; form.spaceComplexity = ''; form.notes = ''; form.includeNotesInPdf = false; form.codes = []; nextTick(() => { loadingForm = false }) }
-}, { immediate: true })
+watch(() => problem.value?.id, () => {
+  draft.value = false
+  activeIdx.value = 0
+})
+watch(
+  () => `${problem.value?.id || ''}|${activeSolution.value ? 'sol:' + activeSolution.value.id : 'draft'}`,
+  () => {
+    if (activeSolution.value) loadForm(activeSolution.value)
+    else loadDraft()
+  },
+  { immediate: true }
+)
 
 watch(form, () => {
   if (loadingForm) return
@@ -124,29 +137,59 @@ watch(form, () => {
   saveTimer = setTimeout(() => { persistNow() }, 650)
 }, { deep: true })
 
+function hasDraftContent() {
+  return !!(
+    form.ideaMd.trim() || form.notes.trim() || form.timeComplexity.trim() || form.spaceComplexity.trim() ||
+    form.tags.length || form.codes.some((c) => (c.code || '').trim()) ||
+    (form.title.trim() && form.title.trim() !== draftDefaultTitle())
+  )
+}
+
+function buildPayload() {
+  const sol = activeSolution.value
+  return {
+    title: (form.title || '').trim() || sol?.title || draftDefaultTitle() || '未命名解法',
+    tags: [...form.tags],
+    ideaMd: form.ideaMd,
+    timeComplexity: form.timeComplexity,
+    spaceComplexity: form.spaceComplexity,
+    codes: form.codes.map((c) => ({ id: c.id || uid('code'), lang: c.lang, code: c.code })),
+    notes: form.notes,
+    includeNotesInPdf: !!form.includeNotesInPdf
+  }
+}
+
 async function persistNow() {
   clearTimeout(saveTimer)
-  const sol = activeSolution.value
-  if (!sol) return
-  if (!dirty) return
+  if (!problem.value) return 'noop'
+  if (!dirty) return 'noop'
   saving.value = true
   try {
-    const payload = {
-      title: (form.title || '').trim() || sol.title || '未命名解法',
-      tags: [...form.tags],
-      ideaMd: form.ideaMd,
-      timeComplexity: form.timeComplexity,
-      spaceComplexity: form.spaceComplexity,
-      codes: form.codes.map((c) => ({ id: c.id || uid('code'), lang: c.lang, code: c.code })),
-      notes: form.notes,
-      includeNotesInPdf: !!form.includeNotesInPdf
+    const payload = buildPayload()
+    const sol = activeSolution.value
+    if (!sol) {
+      // 草稿：什么都没写就不落库，避免留下一份空题解
+      if (!hasDraftContent()) {
+        dirty = false
+        savedText.value = '尚未保存'
+        return 'empty'
+      }
+      const created = await addSolution(problem.value.id, payload)
+      activeIdx.value = solutionsOf(problem.value.id).findIndex((s) => s.id === created.id)
+      draft.value = false
+      dirty = false
+      const d = new Date()
+      savedText.value = `已自动保存 ${pad2(d.getHours())}:${pad2(d.getMinutes())}`
+      return 'saved'
     }
     await updateSolution(sol.id, payload, { touch: true })
     dirty = false
     const d = new Date()
     savedText.value = `已自动保存 ${pad2(d.getHours())}:${pad2(d.getMinutes())}`
+    return 'saved'
   } catch (e) {
     toast('保存失败：' + (e.message || e), 'error')
+    return 'error'
   } finally {
     saving.value = false
   }
@@ -154,25 +197,29 @@ async function persistNow() {
 
 async function manualSave() {
   dirty = true
-  await persistNow()
-  toast('题解已保存')
+  const r = await persistNow()
+  if (r === 'empty') { toast('还没有填写题解内容，未保存', 'info'); return }
+  if (r === 'saved') toast('题解已保存')
 }
 
 /* ---------- 解法切换 / 增删 ---------- */
 
 async function switchSolution(i) {
-  if (i === activeIdx.value) return
-  await persistNow()
-  activeIdx.value = i
+  if (!isDraft.value && i === activeIdx.value) return
   solMenuOpen.value = false
+  await persistNow()
+  draft.value = false
+  activeIdx.value = i
 }
 
 async function onAddSolution() {
   if (!problem.value) return
+  solMenuOpen.value = false
   await persistNow()
-  const sol = await addSolution(problem.value.id, { title: `解法 ${solutions.value.length + 1}` })
-  activeIdx.value = solutions.value.findIndex((s) => s.id === sol.id)
-  toast(`已添加「${sol.title}」`)
+  draft.value = true
+  activeIdx.value = 0
+  // 已是草稿时 key 不变，直接清空成一份新的草稿（不落库）
+  if (isDraft.value && !activeSolution.value) loadDraft()
 }
 
 async function onDuplicateSolution() {
@@ -186,6 +233,7 @@ async function onDuplicateSolution() {
 
 function askDeleteSolution() {
   solMenuOpen.value = false
+  if (!activeSolution.value) return
   showDeleteSol.value = true
 }
 async function confirmDeleteSolution() {
@@ -197,11 +245,11 @@ async function confirmDeleteSolution() {
   await deleteSolution(sol.id)
   const rest = solutionsOf(problem.value.id)
   if (!rest.length) {
-    const ns = await addSolution(problem.value.id, { title: '解法 1' })
+    // 删掉最后一个解法后回到空白草稿，不自动生成空记录
+    draft.value = true
     activeIdx.value = 0
-    void ns
   } else {
-    activeIdx.value = Math.min(activeIdx.value, rest.length - 1)
+    activeIdx.value = Math.min(Math.max(activeIdx.value, 0), rest.length - 1)
   }
   toast('解法已删除', 'info')
 }
@@ -407,26 +455,33 @@ onBeforeUnmount(() => {
         <div class="card sol-card">
           <!-- 解法 Tabs -->
           <div class="sol-tabs">
-            <button v-for="(s, i) in solutions" :key="s.id" class="sol-tab" :class="{ on: i === activeIdx }" type="button" @click="switchSolution(i)">
+            <button v-for="(s, i) in solutions" :key="s.id" class="sol-tab" :class="{ on: !isDraft && i === activeIdx }" type="button" @click="switchSolution(i)">
               <span class="sol-tab-idx">解法 {{ i + 1 }}</span>
               <span class="sol-tab-title ellipsis">{{ (s.title || '').replace(/^(解法\s*\d+\s*[·:：\-]?\s*|做法[一二三四五六七八九十\d]*[·:：\-]?\s*)/, '') || '未命名' }}</span>
+            </button>
+            <button v-if="isDraft" class="sol-tab on" type="button">
+              <span class="sol-tab-idx">解法 {{ solutions.length + 1 }}</span>
+              <span class="sol-tab-title ellipsis">新解法（未保存）</span>
             </button>
             <button class="sol-add" type="button" @click="onAddSolution"><Icon name="plus" :size="15" /> 添加解法</button>
           </div>
 
-          <div v-if="activeSolution" class="sol-body">
+          <div v-if="activeSolution || isDraft" class="sol-body">
             <!-- 标题 + 操作 -->
             <div class="sol-head">
               <input v-model="form.title" class="title-input grow" placeholder="给这个解法起个名字，如：解法 2 · 前缀和优化" />
-              <div class="menu-wrap">
-                <button class="btn btn-icon btn-ghost" type="button" aria-label="更多" @click="solMenuOpen = !solMenuOpen">
-                  <Icon name="more" :size="18" />
-                </button>
-                <div v-if="solMenuOpen" class="dropdown" @click="solMenuOpen = false">
-                  <button type="button" @click="onDuplicateSolution"><Icon name="copy" :size="15" /> 复制这个解法</button>
-                  <button type="button" class="danger" @click="askDeleteSolution"><Icon name="trash" :size="15" /> 删除这个解法</button>
+              <div v-if="activeSolution" class="row sol-head-actions">
+                <button class="btn btn-sm del-sol-btn" type="button" @click="askDeleteSolution"><Icon name="trash" :size="14" /> 删除解法</button>
+                <div class="menu-wrap">
+                  <button class="btn btn-icon btn-ghost" type="button" aria-label="更多" @click="solMenuOpen = !solMenuOpen">
+                    <Icon name="more" :size="18" />
+                  </button>
+                  <div v-if="solMenuOpen" class="dropdown" @click="solMenuOpen = false">
+                    <button type="button" @click="onDuplicateSolution"><Icon name="copy" :size="15" /> 复制这个解法</button>
+                  </div>
                 </div>
               </div>
+              <span v-else class="draft-flag"><Icon name="edit" :size="13" /> 写下内容后自动保存</span>
             </div>
 
             <!-- 算法标签 -->
@@ -514,7 +569,8 @@ onBeforeUnmount(() => {
 
     <Modal v-model="showDeleteSol" title="删除解法">
       <p style="margin: 0; line-height: 1.7">
-        确定删除 <b>{{ activeSolution?.title }}</b> 吗？该解法下的思路、代码和备注会一并删除，且不可恢复。
+        确定删除 <b>{{ activeSolution?.title }}</b> 吗？该解法下的思路、代码和备注会一并删除，且不可恢复。<br />
+        <span class="muted">删除后这道题若没有其他解法，将回到空白状态，不会自动生成空题解。</span>
       </p>
       <template #footer>
         <button class="btn" type="button" @click="showDeleteSol = false">取消</button>
@@ -600,6 +656,10 @@ onBeforeUnmount(() => {
 .title-input:hover { background: #F7F9FD; }
 .title-input:focus { background: #fff; border-color: var(--primary); box-shadow: 0 0 0 3px rgba(61, 99, 245, .12); }
 .menu-wrap { position: relative; }
+.sol-head-actions { gap: 4px; flex: none; }
+.del-sol-btn { color: var(--red); border-color: #F6D2CE; background: #FFF8F7; white-space: nowrap; }
+.del-sol-btn:hover { background: var(--red-bg); border-color: #F0B8B2; }
+.draft-flag { display: inline-flex; align-items: center; gap: 5px; flex: none; font-size: 12px; color: var(--ink-3); background: #F4F6FB; padding: 5px 10px; border-radius: 8px; white-space: nowrap; }
 .dropdown { position: absolute; right: 0; top: 38px; z-index: 30; min-width: 168px; padding: 6px; background: #fff; border: 1px solid var(--line); border-radius: 12px; box-shadow: var(--shadow-lg); display: flex; flex-direction: column; }
 .dropdown button { display: flex; align-items: center; gap: 8px; height: 34px; padding: 0 10px; border: 0; background: transparent; border-radius: 8px; font-size: 13px; font-weight: 600; color: var(--ink-2); text-align: left; }
 .dropdown button:hover { background: var(--primary-50); color: var(--primary); }
