@@ -1,11 +1,11 @@
 <script setup>
-import { ref, reactive, computed, watch, onMounted } from 'vue'
+import { ref, reactive, computed, onMounted } from 'vue'
 import { useRoute } from 'vue-router'
 import { state, solutionsOf, toast } from '../lib/store'
-import { persistSettings, testOjConnection } from '../lib/api'
+import { ojAuth, loadOjAuth, loginOjFromBrowser, logoutOj, fmtFullDateTime, initialOf } from '../lib/teams'
 import { exportPackage, importPackage, PACKAGE_VERSION } from '../lib/package'
 import { fetchDbInfo } from '../lib/remotedb'
-import { todayStamp, fmtTime, formatBytes, downloadBlob, readLS, nowISO } from '../lib/utils'
+import { todayStamp, fmtTime, formatBytes, downloadBlob, readLS } from '../lib/utils'
 import Icon from '../components/Icon.vue'
 
 const route = useRoute()
@@ -128,81 +128,52 @@ async function backupAll() {
   }
 }
 
-/* ============ 右侧：XDFOJ API ============ */
+/* ============ 右侧：教师账号 ============ */
 
-const form = reactive({
-  demoMode: false,
-  apiBaseUrl: '',
-  authType: 'none',
-  token: '',
-  tokenHeaderName: 'Authorization',
-  tokenQueryName: 'token',
-  problemPath: '/get-problem-detail',
-  problemIdParam: 'problemId',
-  listPath: '/get-problem-list',
-  autoSync: true,
-  syncImages: true
+const authUser = computed(() => ojAuth.user || {})
+const authName = computed(() => authUser.value.nickname || authUser.value.realname || '新东方 OJ 教师')
+const authSchool = computed(() => authUser.value.school || '新东方 OJ')
+const authAccount = computed(() => authUser.value.email || authUser.value.username || '—')
+const authMethod = computed(() => {
+  if (ojAuth.method === 'token') return '登录令牌'
+  return ojAuth.source || '本机浏览器'
 })
-const showToken = ref(false)
-const advancedOpen = ref(false)
-const testing = ref(false)
-const savingApi = ref(false)
+const authLoginAt = computed(() => fmtFullDateTime(ojAuth.loginAt) || '—')
+const authExpiresAt = computed(() => fmtFullDateTime(ojAuth.expiresAt) || '—')
 
-watch(() => state.settings, (s) => {
-  if (!s) return
-  for (const k of Object.keys(form)) if (s[k] !== undefined) form[k] = s[k]
-}, { deep: true, immediate: true })
+const avatarFailed = ref(false)
+const reauthBusy = ref(false)
+const showLogout = ref(false)
+const logoutBusy = ref(false)
 
-const conn = computed(() => state.connection)
-const connOk = computed(() => state.serverOnline && state.connection.checked && state.connection.ok)
-const connTitle = computed(() => {
-  if (!state.serverOnline) return '本地服务未连接'
-  if (!conn.value.checked) return '未测试连接'
-  if (conn.value.ok) return `连接正常${conn.value.latency ? ` · 延迟 ${conn.value.latency} ms` : ''}（${conn.value.mode === 'demo' ? '演示模式' : '真实接口'}）`
-  return '连接失败'
-})
-
-async function onTest() {
-  if (testing.value) return
-  testing.value = true
+async function refreshAuth() {
+  if (reauthBusy.value) return
+  reauthBusy.value = true
   try {
-    const r = await testOjConnection({ ...form })
-    toast(r.ok ? '连接成功' : '连接失败：' + (r.message || '请检查配置'), r.ok ? 'success' : 'error')
-  } finally {
-    testing.value = false
-  }
-}
-
-async function onSaveApi() {
-  if (savingApi.value) return
-  if (!form.demoMode && form.authType !== 'none' && !String(form.token || '').trim()) {
-    toast('请填写 API Token，或开启演示模式', 'error')
-    return
-  }
-  if (!/^https?:\/\//i.test(String(form.apiBaseUrl || '').trim())) {
-    toast('API 地址需以 http:// 或 https:// 开头', 'error')
-    return
-  }
-  savingApi.value = true
-  try {
-    await persistSettings({ ...form })
-    const r = await testOjConnection()
-    if (r.ok) {
-      await persistSettings({ lastTest: { ok: true, latency: r.latency, at: nowISO(), message: r.message }, lastSyncAt: nowISO() })
-      toast('已保存，连接正常')
-    } else {
-      await persistSettings({ lastTest: { ok: false, latency: r.latency || 0, at: nowISO(), message: r.message } })
-      toast('已保存，连接失败：' + (r.message || ''), 'error')
-    }
+    await loginOjFromBrowser()
+    avatarFailed.value = false
+    toast('已重新读取教师登录态')
   } catch (e) {
-    toast('保存失败：' + (e.message || e), 'error')
+    toast(e.message || '读取失败', 'error')
   } finally {
-    savingApi.value = false
+    reauthBusy.value = false
   }
 }
 
-onMounted(() => {
+async function confirmLogout() {
+  if (logoutBusy.value) return
+  logoutBusy.value = true
+  try {
+    await logoutOj()
+    showLogout.value = false
+  } finally {
+    logoutBusy.value = false
+  }
+}
+
+onMounted(async () => {
   refreshStorage()
+  await loadOjAuth()
 })
 </script>
 
@@ -211,7 +182,7 @@ onMounted(() => {
     <div class="page-head">
       <div>
         <h1 class="page-title">设置</h1>
-        <p class="page-sub">数据包、OJ 接口与本地存储</p>
+        <p class="page-sub">数据包、教师账号与本地存储</p>
       </div>
       <div class="row">
         <span class="badge" :class="state.serverOnline ? 'b-green' : 'b-red'">
@@ -374,97 +345,54 @@ onMounted(() => {
         </div>
       </section>
 
-      <!-- ================= 右：XDFOJ API 连接 ================= -->
-      <section class="card api-card">
-        <div class="card-head">
-          <div class="head-ic green"><Icon name="cloud" :size="20" /></div>
+      <!-- ================= 右：教师账号 ================= -->
+      <section class="card acc-card">
+        <div class="acc-head">
+          <div class="acc-ic">
+            <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="m16 11 2 2 4-4"/></svg>
+          </div>
           <div class="grow">
-            <div class="row" style="gap: 8px">
-              <h2 class="card-title">XDFOJ API 连接</h2>
-              <span class="badge" :class="connOk ? 'b-green' : (conn.checked ? 'b-red' : 'b-gray')">{{ connOk ? '已连接' : (conn.checked ? '连接失败' : '未测试') }}</span>
+            <div class="acc-title-row">
+              <h2 class="acc-title">教师账号</h2>
+              <span class="acc-badge">已登录</span>
             </div>
-            <div class="card-sub">默认无需 Token；Token 只存本机，由本地服务代理请求</div>
+            <div class="acc-sub">新东方 OJ 教师账号 · 接口自动授权</div>
           </div>
         </div>
 
-        <div class="api-body">
-          <!-- 演示模式 -->
-          <div class="demo-row" :class="{ on: form.demoMode }">
-            <div class="grow">
-              <b><Icon name="zap" :size="14" /> 演示模式</b>
-              <span>开启后不联网，改用内置示例题面</span>
+        <div class="acc-body">
+          <div class="acc-hero">
+            <img v-if="authUser.avatar && !avatarFailed" class="acc-avatar" :src="authUser.avatar" alt="" @error="avatarFailed = true" />
+            <div v-else class="acc-avatar acc-avatar-fallback">{{ initialOf(authName) }}</div>
+            <div class="acc-who">
+              <div class="acc-name">{{ authName }} <span class="acc-role">教师</span></div>
+              <div class="acc-school">{{ authSchool }}</div>
             </div>
-            <button class="switch" :class="{ on: form.demoMode }" type="button" role="switch" :aria-checked="form.demoMode" @click="form.demoMode = !form.demoMode"></button>
+            <div class="acc-hero-tag">XDFOJ · TEACHER</div>
           </div>
 
-          <div class="form-grid">
-            <div class="field span2">
-              <label>API 地址</label>
-              <input v-model="form.apiBaseUrl" class="input mono" placeholder="https://code.xdf.cn/api/oj" :disabled="form.demoMode" />
-            </div>
-            <div class="field">
-              <label>鉴权方式</label>
-              <select v-model="form.authType" class="select" :disabled="form.demoMode">
-                <option value="none">无需鉴权（公开接口）</option>
-                <option value="header">Authorization 请求头（放原始 Token）</option>
-                <option value="bearer">Bearer Token</option>
-                <option value="query">URL 参数</option>
-              </select>
-            </div>
-            <div class="field">
-              <label>API Token</label>
-              <div class="token-wrap">
-                <input v-model="form.token" class="input mono" :type="showToken ? 'text' : 'password'" placeholder="粘贴你的 XDFOJ API Token" :disabled="form.demoMode || form.authType === 'none'" autocomplete="off" />
-                <button class="btn btn-icon btn-ghost token-eye" type="button" :title="showToken ? '隐藏' : '显示'" @click="showToken = !showToken"><Icon name="eye" :size="15" /></button>
-              </div>
-            </div>
-            <div v-if="form.authType === 'header'" class="field">
-              <label>Token 放在哪个请求头</label>
-              <input v-model="form.tokenHeaderName" class="input mono" placeholder="Authorization" :disabled="form.demoMode" />
-            </div>
-            <div v-if="form.authType === 'query'" class="field">
-              <label>Token 参数名</label>
-              <input v-model="form.tokenQueryName" class="input mono" placeholder="token" :disabled="form.demoMode" />
-            </div>
+          <div class="acc-meta">
+            <div><span>登录方式</span><b>{{ authMethod }}</b></div>
+            <div><span>账号</span><b class="mono acc-email" :title="authAccount">{{ authAccount }}</b></div>
+            <div><span>登录时间</span><b>{{ authLoginAt }}</b></div>
+            <div><span>有效期至</span><b>{{ authExpiresAt }}</b></div>
           </div>
 
-          <button class="advanced-toggle" type="button" @click="advancedOpen = !advancedOpen">
-            <Icon :name="advancedOpen ? 'chevron-down' : 'chevron-right'" :size="15" /> 高级设置
-          </button>
-          <div v-if="advancedOpen" class="form-grid">
-            <div class="field">
-              <label>题面接口路径</label>
-              <input v-model="form.problemPath" class="input mono" placeholder="/get-problem-detail" />
-            </div>
-            <div class="field">
-              <label>题号参数名</label>
-              <input v-model="form.problemIdParam" class="input mono" placeholder="problemId" />
-            </div>
-            <div class="field">
-              <label>题目列表接口路径</label>
-              <input v-model="form.listPath" class="input mono" placeholder="/get-problem-list" />
-            </div>
-          </div>
-
-          <div class="api-actions">
-            <button class="btn" type="button" :disabled="testing" @click="onTest">
-              <span v-if="testing" class="spin"></span><Icon v-else name="zap" :size="15" /> {{ testing ? '测试中…' : '测试连接' }}
+          <div class="acc-actions">
+            <button class="acc-btn acc-btn-refresh" type="button" :disabled="reauthBusy" @click="refreshAuth">
+              <span v-if="reauthBusy" class="spin"></span>
+              <svg v-else width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>
+              {{ reauthBusy ? '正在读取…' : '重新读取登录态' }}
             </button>
-            <button class="btn btn-primary grow" type="button" :disabled="savingApi" @click="onSaveApi">
-              <span v-if="savingApi" class="spin"></span><Icon v-else name="save" :size="15" /> {{ savingApi ? '保存中…' : '保存设置' }}
+            <button class="acc-btn acc-btn-danger" type="button" @click="showLogout = true">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="m16 17 5-5-5-5"/><path d="M21 12H9"/></svg>
+              退出登录
             </button>
           </div>
 
-          <div class="conn-bar" :class="connOk ? 'ok' : (conn.checked ? 'err' : 'idle')">
-            <Icon :name="connOk ? 'check-circle' : (conn.checked ? 'alert' : 'info')" :size="17" />
-            <div class="grow">
-              <b>{{ connTitle }}</b>
-              <span v-if="connOk && conn.sampleTitle">示例题：{{ conn.sampleTitle }} · {{ conn.message }}</span>
-              <span v-else-if="!state.serverOnline">通过 <span class="mono">npm start</span> 启动本地服务后访问 http://127.0.0.1:3789</span>
-              <span v-else-if="!conn.checked">公开接口，无需 Token</span>
-              <span v-else>{{ conn.message || '填写配置后点击「测试连接」验证' }}</span>
-            </div>
-            <span v-if="connOk && conn.latency" class="mono conn-ms">{{ conn.latency }} ms</span>
+          <div class="acc-note">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></svg>
+            登录态只保存在本机，令牌不返回浏览器
           </div>
         </div>
       </section>
@@ -491,6 +419,24 @@ onMounted(() => {
         <button class="btn" type="button" @click="backupAll"><Icon name="download" :size="15" /> 导出完整备份</button>
       </div>
     </div>
+
+    <!-- 退出登录确认 -->
+    <Teleport to="body">
+      <div v-if="showLogout" class="logout-mask" @mousedown.self="!logoutBusy && (showLogout = false)">
+        <div class="logout-dialog" role="dialog" aria-modal="true" aria-labelledby="logout-title">
+          <div class="logout-ic">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="m16 17 5-5-5-5"/><path d="M21 12H9"/></svg>
+          </div>
+          <h3 id="logout-title">退出登录？</h3>
+          <p>退出后无法访问题库、团队与接口，再次进入需重新读取新东方教师登录态。</p>
+          <p class="logout-sub">本机题库与题解不受影响。</p>
+          <div class="logout-actions">
+            <button class="logout-cancel" type="button" :disabled="logoutBusy" @click="showLogout = false">取消</button>
+            <button class="logout-danger" type="button" :disabled="logoutBusy" @click="confirmLogout">{{ logoutBusy ? '正在退出…' : '退出登录' }}</button>
+          </div>
+        </div>
+      </div>
+    </Teleport>
   </div>
 </template>
 
@@ -501,7 +447,6 @@ onMounted(() => {
 .card-head { display: flex; gap: 13px; align-items: flex-start; padding: 20px 22px 14px; }
 .head-ic { width: 42px; height: 42px; border-radius: 12px; display: flex; align-items: center; justify-content: center; flex: none; }
 .head-ic.blue { background: var(--primary-50); color: var(--primary); }
-.head-ic.green { background: var(--green-bg); color: var(--green); }
 
 /* ============ 数据包 ============ */
 .pkg-card { display: flex; flex-direction: column; }
@@ -561,47 +506,67 @@ onMounted(() => {
 .ir-names { font-size: 12.5px; color: var(--ink-2); line-height: 1.6; }
 .ir-error { font-size: 13px; color: #9B2C24; line-height: 1.6; }
 
-/* ============ API ============ */
-.api-card { display: flex; flex-direction: column; }
-.api-body { padding: 4px 22px 22px; display: flex; flex-direction: column; gap: 14px; }
-.demo-row {
-  display: flex; gap: 12px; align-items: flex-start; padding: 12px 14px;
-  border: 1.5px solid var(--line); border-radius: 12px; background: #FAFBFD; transition: all .15s;
+/* ============ 教师账号 ============ */
+.acc-card { display: flex; flex-direction: column; }
+.acc-head { display: flex; gap: 13px; align-items: flex-start; padding: 20px 22px 14px; }
+.acc-ic { width: 42px; height: 42px; border-radius: 12px; background: var(--green-bg); color: var(--green); display: flex; align-items: center; justify-content: center; flex: none; }
+.acc-title-row { display: flex; align-items: center; gap: 8px; }
+.acc-title { margin: 0; font-size: 16.5px; font-weight: 800; letter-spacing: -.1px; line-height: 1.35; }
+.acc-badge { display: inline-flex; align-items: center; height: 20px; padding: 0 8px; border-radius: 999px; background: var(--green-bg); color: #0E8A52; font-size: 11.5px; font-weight: 700; }
+.acc-sub { font-size: 12.5px; color: var(--ink-3); margin-top: 3px; line-height: 1.5; }
+.acc-body { padding: 4px 22px 22px; display: flex; flex-direction: column; gap: 14px; }
+
+.acc-hero {
+  position: relative; overflow: hidden; border-radius: 14px; padding: 18px;
+  background: #16264E; color: #fff; display: flex; align-items: center; gap: 14px;
 }
-.demo-row.on { border-color: #F3D4AE; background: #FFF9F0; }
-.demo-row b { display: flex; align-items: center; gap: 5px; font-size: 13.5px; }
-.demo-row.on b { color: #8A4B0F; }
-.demo-row span { display: block; font-size: 12px; color: var(--ink-3); line-height: 1.55; margin-top: 2px; }
-.demo-row .switch { margin-top: 3px; }
+.acc-avatar { width: 54px; height: 54px; border-radius: 50%; object-fit: cover; flex: none; border: 1.5px solid rgba(255, 255, 255, .26); background: var(--primary); display: block; }
+.acc-avatar-fallback { display: flex; align-items: center; justify-content: center; font-size: 20px; font-weight: 800; color: #fff; }
+.acc-who { min-width: 0; flex: 1; }
+.acc-name { display: flex; align-items: center; gap: 8px; font-size: 18px; font-weight: 800; line-height: 1.3; letter-spacing: .2px; }
+.acc-role { display: inline-flex; align-items: center; height: 20px; padding: 0 7px; border-radius: 6px; border: 1px solid rgba(255, 255, 255, .22); background: rgba(255, 255, 255, .10); font-size: 10.5px; font-weight: 700; color: rgba(255, 255, 255, .9); letter-spacing: .3px; }
+.acc-school { font-size: 12.5px; color: rgba(255, 255, 255, .72); margin-top: 3px; line-height: 1.4; }
+.acc-hero-tag { position: absolute; right: 16px; top: 15px; font-family: var(--mono); font-size: 9.5px; letter-spacing: 1.3px; color: rgba(255, 255, 255, .34); white-space: nowrap; }
 
-.form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px 14px; }
-.span2 { grid-column: span 2; }
-.token-wrap { position: relative; }
-.token-wrap .input { padding-right: 40px; }
-.token-eye { position: absolute; right: 3px; top: 2px; width: 34px; height: 34px; color: var(--ink-3); }
-.input:disabled, .select:disabled { background: #F5F7FB; color: var(--ink-3); cursor: not-allowed; }
-.advanced-toggle { display: inline-flex; align-items: center; gap: 5px; border: 0; background: transparent; padding: 0; color: var(--primary); font-weight: 700; font-size: 12.5px; align-self: flex-start; }
-.advanced-toggle:hover { text-decoration: underline; }
+.acc-meta { display: grid; grid-template-columns: 1fr 1fr; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; background: #FAFBFD; }
+.acc-meta > div { padding: 11px 14px; min-width: 0; }
+.acc-meta > div:nth-child(odd) { border-right: 1px solid var(--line-2); }
+.acc-meta > div:nth-child(-n+2) { border-bottom: 1px solid var(--line-2); }
+.acc-meta span { display: block; font-size: 11.5px; color: var(--ink-3); line-height: 1.4; margin-bottom: 3px; }
+.acc-meta b { display: block; font-size: 13px; font-weight: 700; color: var(--ink); line-height: 1.5; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.acc-meta b.acc-email { font-family: var(--mono); font-size: 12px; font-weight: 600; }
 
-.switch-list { display: flex; flex-direction: column; border: 1px solid var(--line-2); border-radius: 12px; overflow: hidden; }
-.switch-row { display: flex; align-items: center; gap: 12px; padding: 11px 14px; background: #FAFBFD; }
-.switch-row + .switch-row { border-top: 1px solid var(--line-2); }
-.switch-row b { display: block; font-size: 13px; font-weight: 700; }
-.switch-row span { display: block; font-size: 11.5px; color: var(--ink-3); line-height: 1.5; margin-top: 1px; }
+.acc-actions { display: flex; gap: 10px; }
+.acc-btn {
+  flex: 1; display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  height: 40px; padding: 0 12px; border-radius: 10px; border: 1px solid var(--line);
+  background: #fff; font-size: 13px; font-weight: 700; color: var(--ink); white-space: nowrap;
+  transition: background .15s, border-color .15s;
+}
+.acc-btn:disabled { opacity: .6; cursor: not-allowed; }
+.acc-btn-refresh { background: var(--primary-50); border-color: #D9E4FF; color: var(--primary); }
+.acc-btn-refresh:hover:not(:disabled) { background: #E3EBFF; }
+.acc-btn-danger { background: #fff; border-color: #F0D4D0; color: #B4463C; }
+.acc-btn-danger:hover { background: #FFF7F6; border-color: #E9C1BC; }
+.acc-btn .spin { width: 13px; height: 13px; border-radius: 50%; display: inline-block; border: 2px solid rgba(61, 99, 245, .25); border-top-color: var(--primary); animation: acc-spin .7s linear infinite; }
+@keyframes acc-spin { to { transform: rotate(360deg); } }
+.acc-note { display: flex; align-items: center; justify-content: center; gap: 6px; margin-top: -2px; font-size: 11.5px; color: var(--ink-3); line-height: 1.5; }
+.acc-note svg { flex: none; color: var(--green); }
 
-.api-actions { display: flex; gap: 10px; }
-.api-actions .btn { height: 40px; }
-
-.conn-bar { display: flex; align-items: flex-start; gap: 9px; padding: 11px 13px; border-radius: 11px; font-size: 12.5px; line-height: 1.55; }
-.conn-bar.ok { background: var(--green-bg); color: #0B6E41; }
-.conn-bar.err { background: var(--red-bg); color: #9B2C24; }
-.conn-bar.idle { background: #F4F6FB; color: var(--ink-2); }
-.conn-bar .ic { margin-top: 2px; flex: none; }
-.conn-bar b { display: block; font-size: 13px; font-weight: 800; }
-.conn-bar span { display: block; opacity: .85; word-break: break-word; }
-.conn-ms { flex: none; align-self: center; font-weight: 800; font-size: 13px; background: rgba(255, 255, 255, .6); padding: 3px 8px; border-radius: 7px; }
-
-
+/* ============ 退出登录确认 ============ */
+.logout-mask { position: fixed; inset: 0; z-index: 1200; background: rgba(15, 23, 42, .45); display: flex; align-items: center; justify-content: center; padding: 24px; }
+.logout-dialog { width: 432px; max-width: 100%; background: #fff; border-radius: 18px; padding: 26px 26px 22px; box-shadow: 0 24px 64px rgba(15, 23, 42, .24); }
+.logout-ic { width: 44px; height: 44px; border-radius: 13px; background: var(--red-bg); color: #D8453B; display: flex; align-items: center; justify-content: center; margin-bottom: 16px; }
+.logout-dialog h3 { margin: 0 0 8px; font-size: 19px; font-weight: 800; letter-spacing: -.1px; color: var(--ink); }
+.logout-dialog p { margin: 0; font-size: 13.5px; line-height: 1.75; color: var(--ink-2); }
+.logout-dialog .logout-sub { margin-top: 5px; font-size: 12.5px; color: var(--ink-3); }
+.logout-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 22px; }
+.logout-actions button { height: 40px; padding: 0 18px; border-radius: 10px; font-size: 13.5px; font-weight: 700; cursor: pointer; }
+.logout-actions button:disabled { opacity: .6; cursor: not-allowed; }
+.logout-cancel { border: 1px solid var(--line); background: #fff; color: var(--ink); }
+.logout-cancel:hover:not(:disabled) { background: #F7F9FC; }
+.logout-danger { border: 1px solid #D8453B; background: #D8453B; color: #fff; }
+.logout-danger:hover:not(:disabled) { background: #C43B32; border-color: #C43B32; }
 
 /* ============ 底部存储条 ============ */
 .storage-bar { display: flex; align-items: center; gap: 16px; margin-top: 20px; padding: 18px 22px; flex-wrap: wrap; }
@@ -622,8 +587,14 @@ onMounted(() => {
   .settings-grid { grid-template-columns: 1fr; }
 }
 @media (max-width: 640px) {
-  .form-grid, .ck-grid { grid-template-columns: 1fr; }
-  .span2 { grid-column: span 1; }
+  .ck-grid { grid-template-columns: 1fr; }
   .export-row { flex-direction: column; align-items: stretch; }
+}
+@media (max-width: 520px) {
+  .acc-meta { grid-template-columns: 1fr; }
+  .acc-meta > div:nth-child(odd) { border-right: 0; }
+  .acc-meta > div:nth-child(-n+3) { border-bottom: 1px solid var(--line-2); }
+  .acc-actions { flex-direction: column; }
+  .acc-hero-tag { display: none; }
 }
 </style>

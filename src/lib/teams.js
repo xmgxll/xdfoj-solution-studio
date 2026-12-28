@@ -23,7 +23,7 @@ function applyAuth(data) {
   ojAuth.method = data?.method || ''
   ojAuth.source = data?.source || ''
   ojAuth.expiresAt = data?.expiresAt || ''
-  if (ojAuth.loggedIn) ojAuth.error = ''
+  ojAuth.error = data?.error || ''
 }
 
 async function readJson(res) {
@@ -35,22 +35,46 @@ async function readJson(res) {
 export async function loadOjAuth() {
   ojAuth.loading = true
   try {
-    const res = await fetch('/api/oj/auth', { cache: 'no-store' })
+    let res
+    try {
+      res = await fetch('/api/oj/auth', { cache: 'no-store' })
+    } catch {
+      throw new Error('本地服务未启动（请运行 npm start）')
+    }
     const data = await readJson(res)
     if (!data) throw new Error('本地服务暂不可用')
     applyAuth(data)
     return data
+  } catch (e) {
+    ojAuth.loaded = true
+    ojAuth.loggedIn = false
+    ojAuth.expired = false
+    ojAuth.error = e.message || '读取教师登录态失败'
+    return null
   } finally {
     ojAuth.loading = false
   }
 }
 
+/** 业务接口返回 401 时调用：立刻退回全站登录门 */
+export function markOjExpired(message) {
+  ojAuth.loaded = true
+  ojAuth.loggedIn = false
+  ojAuth.expired = true
+  if (message) ojAuth.error = message
+}
+
 async function postAuth(path, body) {
-  const res = await fetch(path, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body || {})
-  })
+  let res
+  try {
+    res = await fetch(path, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body || {})
+    })
+  } catch {
+    throw new Error('本地服务未启动（请运行 npm start）')
+  }
   const data = await readJson(res)
   if (!res.ok || !data || data.ok === false) throw new Error(data?.error || `请求失败（HTTP ${res.status}）`)
   return data
@@ -76,9 +100,7 @@ export async function logoutOj() {
 }
 
 function markExpired(message) {
-  ojAuth.loggedIn = false
-  ojAuth.expired = true
-  if (message) ojAuth.error = message
+  markOjExpired(message)
 }
 
 async function teamGet(path, { method = 'GET', body } = {}) {

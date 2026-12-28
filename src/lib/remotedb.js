@@ -1,11 +1,19 @@
 // 本地硬盘数据库的 HTTP 客户端（数据由本地 Node 服务保存在 server/data/studio/）
 // 浏览器只做展示与缓存：清除浏览器缓存 / 换浏览器都不会丢数据。
+import { markOjExpired } from './teams'
 
 async function parse(res) {
   const text = await res.text()
   let data = null
   if (text) {
     try { data = JSON.parse(text) } catch { throw new Error('本地服务返回了非 JSON 内容，请确认已通过 npm start 启动') }
+  }
+  if (res.status === 401 || data?.code === 'NEED_LOGIN') {
+    const msg = data?.error || '教师登录已失效，请重新登录'
+    markOjExpired(msg)
+    const err = new Error(msg)
+    err.code = 'NEED_LOGIN'
+    throw err
   }
   if (!res.ok) throw new Error(data?.error || `本地服务请求失败 HTTP ${res.status}`)
   if (!data) throw new Error('本地服务无响应')

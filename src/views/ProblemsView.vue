@@ -332,8 +332,8 @@ onBeforeUnmount(() => {
             <div class="grow">
               <div class="sync-title">XDFOJ 同步</div>
               <div class="sync-sub">
-                <span class="dot" :style="{ background: state.connection.ok ? 'var(--green)' : 'var(--orange)' }"></span>
-                {{ state.connection.ok ? (state.connection.mode === 'demo' ? '演示模式 · 已连接' : 'API 已连接') : (state.serverOnline ? 'API 未连接' : '本地服务未连接') }}
+                <span class="dot" :style="{ background: state.serverOnline ? 'var(--green)' : 'var(--orange)' }"></span>
+                {{ state.serverOnline ? '账号已登录' : '本地服务未连接' }}
               </div>
             </div>
           </div>
@@ -353,7 +353,6 @@ onBeforeUnmount(() => {
             {{ syncing ? `正在同步 ${syncProgress.page}/${syncProgress.totalPages || '…'} 页…` : '同步全部 OJ 题目' }}
           </button>
           <div class="sync-hint">只同步题号与目录，题面实时获取</div>
-          <router-link to="/settings" class="sync-link">同步与 API 设置 <Icon name="arrow-right" :size="13" /></router-link>
         </div>
       </aside>
 
@@ -586,7 +585,6 @@ onBeforeUnmount(() => {
 .sync-bar { height: 6px; border-radius: 4px; background: #E1E9FB; overflow: hidden; }
 .sync-fill { height: 100%; border-radius: 4px; background: var(--primary); transition: width .4s ease; }
 .sync-hint { font-size: 11.5px; color: var(--ink-3); line-height: 1.55; margin-top: -4px; }
-.sync-link { display: inline-flex; align-items: center; gap: 4px; font-size: 12.5px; font-weight: 600; color: var(--primary); }
 
 /* 主区 */
 .main-col { display: flex; flex-direction: column; gap: 18px; min-width: 0; }

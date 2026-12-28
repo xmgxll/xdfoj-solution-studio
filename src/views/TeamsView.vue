@@ -3,8 +3,7 @@ import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import Icon from '../components/Icon.vue'
 import {
-  ojAuth, loadOjAuth, loginOjFromBrowser, loginOjByToken, logoutOj,
-  fetchTeams, isOwnTeam, teamType, fmtDate, parseOjDate, initialOf
+  ojAuth, fetchTeams, isOwnTeam, teamType, fmtDate, parseOjDate, initialOf
 } from '../lib/teams.js'
 
 const router = useRouter()
@@ -18,12 +17,6 @@ const typeFilter = ref('all')
 const ownerOnly = ref(false)
 const sortBy = ref('created')
 const failedAvatars = reactive(new Set())
-
-const loginBusy = ref(false)
-const loginError = ref('')
-const showToken = ref(false)
-const tokenInput = ref('')
-const tokenBusy = ref(false)
 
 const user = computed(() => ojAuth.user || {})
 
@@ -82,57 +75,11 @@ async function fetchList() {
   }
 }
 
-async function doBrowserLogin() {
-  if (loginBusy.value) return
-  loginBusy.value = true
-  loginError.value = ''
-  try {
-    await loginOjFromBrowser()
-    await fetchList()
-  } catch (e) {
-    loginError.value = e.message || '读取本机教师登录态失败'
-  } finally {
-    loginBusy.value = false
-  }
-}
-
-async function doTokenLogin() {
-  const token = tokenInput.value.trim()
-  if (!token || tokenBusy.value) return
-  tokenBusy.value = true
-  loginError.value = ''
-  try {
-    await loginOjByToken(token)
-    tokenInput.value = ''
-    showToken.value = false
-    await fetchList()
-  } catch (e) {
-    loginError.value = e.message || '令牌登录失败'
-  } finally {
-    tokenBusy.value = false
-  }
-}
-
-async function doLogout() {
-  await logoutOj()
-  teams.value = []
-  loaded.value = false
-  loadError.value = ''
-  keyword.value = ''
-  typeFilter.value = 'all'
-  ownerOnly.value = false
-}
-
 function openTeam(team) {
   router.push({ name: 'teamDetail', params: { gid: team.id } })
 }
 
 onMounted(async () => {
-  try {
-    await loadOjAuth()
-  } catch (e) {
-    loginError.value = e.message || ''
-  }
   if (ojAuth.loggedIn) await fetchList()
 })
 
@@ -147,86 +94,12 @@ watch(() => ojAuth.loggedIn, (v) => {
       <div>
         <h1 class="page-title">团队</h1>
         <div class="page-sub">
-          <template v-if="ojAuth.loggedIn">
-            {{ user.nickname || '教师' }}<template v-if="user.school"> · {{ user.school }}</template>
-            <template v-if="loaded"> · {{ teams.length }} 个团队</template>
-          </template>
-          <template v-else>读取新东方 OJ 教师账号下的团队</template>
-        </div>
-      </div>
-      <div v-if="ojAuth.loggedIn" class="tm-head-actions">
-        <button class="tm-btn" type="button" :disabled="loading" @click="fetchList">
-          <Icon name="refresh" :size="15" :class="{ spin: loading }" /> 刷新
-        </button>
-        <button class="tm-btn tm-btn-ghost" type="button" @click="doLogout">
-          <Icon name="log-out" :size="15" /> 退出登录
-        </button>
-      </div>
-    </div>
-
-    <!-- 检查登录态 -->
-    <div v-if="!ojAuth.loaded" class="card tm-state">
-      <span class="spin"></span> 正在检查教师登录态…
-    </div>
-
-    <!-- 未登录：教师登录面板 -->
-    <div v-else-if="!ojAuth.loggedIn" class="tm-login card">
-      <div class="tm-login-left">
-        <div class="tm-login-badge"><Icon name="users" :size="26" /></div>
-        <h2>新东方 OJ · 教师登录</h2>
-        <p>给老师用的教学工具。用新东方 OJ 教师账号登录，查看你的团队、成员、训练与比赛。</p>
-        <ul>
-          <li><Icon name="shield" :size="16" /><span>走新东方统一身份认证（E2），不用在题解工坊输入账号密码</span></li>
-          <li><Icon name="shield" :size="16" /><span>只读取本机浏览器 code.xdf.cn 登录态，令牌只存本机</span></li>
-        </ul>
-        <a class="tm-btn tm-btn-soft" href="https://code.xdf.cn/oj/" target="_blank" rel="noopener">
-          <Icon name="external" :size="15" /> 打开新东方 OJ
-        </a>
-      </div>
-      <div class="tm-login-right">
-        <h3>教师登录</h3>
-        <p class="tm-login-tip">先在 <b>Edge / Chrome</b> 登录新东方 OJ，再点下方按钮</p>
-        <div v-if="ojAuth.expired" class="tm-alert warn">
-          <Icon name="alert-circle" :size="16" /> {{ ojAuth.error || '教师登录已过期，请重新读取' }}
-        </div>
-        <button class="tm-btn tm-btn-primary tm-btn-lg" type="button" :disabled="loginBusy" @click="doBrowserLogin">
-          <span v-if="loginBusy" class="spin"></span>
-          <Icon v-else name="users" :size="17" />
-          {{ loginBusy ? '正在读取登录态…' : '读取本机浏览器教师登录态' }}
-        </button>
-        <div class="tm-login-note">支持 Edge / Chrome，自动识别已登录教师</div>
-        <div v-if="loginError" class="tm-alert err">
-          <Icon name="alert-circle" :size="16" /> {{ loginError }}
-        </div>
-        <button class="tm-link-btn" type="button" @click="showToken = !showToken">
-          {{ showToken ? '收起令牌登录' : '读取失败？改用令牌登录' }}
-        </button>
-        <div v-if="showToken" class="tm-token-box">
-          <textarea
-            v-model="tokenInput"
-            class="tm-textarea"
-            rows="3"
-            spellcheck="false"
-            placeholder="粘贴 localStorage.token"
-          ></textarea>
-          <div class="tm-token-help">
-            在新东方 OJ 页面按 <code>F12</code>，执行
-            <code>localStorage.getItem('token')</code>，粘贴引号里的内容。
-          </div>
-          <button class="tm-btn tm-btn-primary" type="button" :disabled="tokenBusy || !tokenInput.trim()" @click="doTokenLogin">
-            {{ tokenBusy ? '校验中…' : '用令牌登录' }}
-          </button>
+          {{ user.nickname || '教师' }}<template v-if="user.school"> · {{ user.school }}</template><template v-if="loaded"> · {{ teams.length }} 个团队</template>
         </div>
       </div>
     </div>
 
-    <!-- 已登录：我的团队 -->
-    <template v-else>
-      <div v-if="ojAuth.expired" class="tm-alert warn">
-        <Icon name="alert-circle" :size="16" /> {{ ojAuth.error || '教师登录已过期，请重新登录' }}
-      </div>
-
-      <div class="tm-stats">
+    <div class="tm-stats">
         <div class="card tm-stat">
           <div class="tm-stat-icon"><Icon name="layers" :size="20" /></div>
           <div><b>{{ teams.length }}</b><span>我的团队</span></div>
@@ -290,7 +163,7 @@ watch(() => ojAuth.loggedIn, (v) => {
         <div class="tm-empty-icon"><Icon name="users" :size="28" /></div>
         <h3>{{ teams.length ? '没有符合条件的团队' : '还没有加入任何团队' }}</h3>
         <p v-if="teams.length">换个关键词或筛选条件</p>
-        <p v-else>在新东方 OJ 加入团队后，点右上角「刷新」。</p>
+        <p v-else>在新东方 OJ 加入团队后，重新打开本页。</p>
       </div>
 
       <div v-else class="tm-grid">
@@ -336,64 +209,14 @@ watch(() => ojAuth.loggedIn, (v) => {
       <div v-if="loaded && teams.length" class="tm-count">
         显示 {{ filtered.length }} / {{ teams.length }} 个团队
       </div>
-    </template>
   </div>
 </template>
 
 <style scoped>
 .tm-page { max-width: 1520px; }
 .tm-head { align-items: flex-start; }
-.tm-head-actions { display: flex; gap: 8px; align-items: center; }
-
-.tm-btn {
-  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
-  height: 36px; padding: 0 14px; border-radius: 10px; border: 1px solid var(--line, #e3e9f2);
-  background: #fff; color: var(--ink, #17233d); font-weight: 600; font-size: 13.5px;
-  cursor: pointer; text-decoration: none; white-space: nowrap;
-  transition: background .15s, border-color .15s, box-shadow .15s, transform .15s;
-}
-.tm-btn:hover { border-color: #b9c8e2; background: #f7f9fd; }
-.tm-btn:disabled { opacity: .55; cursor: not-allowed; }
-.tm-btn-primary { background: var(--primary); border-color: var(--primary); color: #fff; }
-.tm-btn-primary:hover { background: var(--primary-600); border-color: var(--primary-600); }
-.tm-btn-soft { background: var(--primary-50); border-color: transparent; color: var(--primary); }
-.tm-btn-soft:hover { background: #E3EBFF; border-color: transparent; }
-.tm-btn-ghost { color: #68758a; }
-.tm-btn-lg { height: 44px; font-size: 14.5px; border-radius: 12px; width: 100%; }
-
-.tm-state { display: flex; align-items: center; justify-content: center; gap: 10px; padding: 70px 24px; color: #68758a; font-size: 14px; }
-
-/* ---------- 教师登录 ---------- */
-.tm-login { display: grid; grid-template-columns: minmax(0, 1.08fr) minmax(0, .92fr); overflow: hidden; margin-top: 8px; border-radius: 20px; padding: 0; }
-.tm-login-left {
-  padding: 38px 40px 34px; color: #fff; position: relative; overflow: hidden;
-  background: #2F55E8;
-}
-.tm-login-badge { width: 54px; height: 54px; border-radius: 16px; display: flex; align-items: center; justify-content: center; background: rgba(255, 255, 255, .18); border: 1px solid rgba(255, 255, 255, .28); margin-bottom: 18px; }
-.tm-login-left h2 { margin: 0 0 12px; font-size: 26px; font-weight: 800; letter-spacing: .3px; }
-.tm-login-left p { margin: 0 0 20px; font-size: 14.5px; line-height: 1.85; color: rgba(255, 255, 255, .9); max-width: 500px; position: relative; z-index: 1; }
-.tm-login-left ul { list-style: none; margin: 0 0 26px; padding: 0; display: flex; flex-direction: column; gap: 12px; position: relative; z-index: 1; }
-.tm-login-left li { display: flex; gap: 9px; align-items: flex-start; font-size: 13.5px; line-height: 1.65; color: rgba(255, 255, 255, .94); }
-.tm-login-left li :deep(svg) { flex-shrink: 0; margin-top: 2px; opacity: .9; }
-.tm-login-left .tm-btn-soft { background: rgba(255, 255, 255, .16); border: 1px solid rgba(255, 255, 255, .32); color: #fff; position: relative; z-index: 1; }
-.tm-login-left .tm-btn-soft:hover { background: rgba(255, 255, 255, .24); border-color: rgba(255, 255, 255, .32); }
-.tm-login-right { padding: 38px 40px 34px; display: flex; flex-direction: column; justify-content: center; background: #fff; }
-.tm-login-right h3 { margin: 0 0 8px; font-size: 20px; font-weight: 800; color: #17233d; }
-.tm-login-tip { margin: 0 0 16px; color: #68758a; font-size: 13.5px; line-height: 1.7; }
-.tm-login-note { margin-top: 10px; color: #93a0b4; font-size: 12px; line-height: 1.6; text-align: center; }
-.tm-link-btn { margin: 16px auto 0; border: none; background: none; color: #2f6bff; font-size: 13px; font-weight: 600; cursor: pointer; padding: 4px 8px; }
-.tm-link-btn:hover { text-decoration: underline; }
-.tm-token-box { margin-top: 10px; display: flex; flex-direction: column; gap: 10px; }
-.tm-textarea {
-  width: 100%; box-sizing: border-box; resize: vertical; min-height: 78px; border: 1px solid #dfe6f0; border-radius: 10px;
-  padding: 10px 12px; font-size: 12.5px; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; color: #26344d; outline: none; background: #fafbfe;
-}
-.tm-textarea:focus { border-color: #7ea6ff; box-shadow: 0 0 0 3px rgba(47, 107, 255, .12); }
-.tm-token-help { font-size: 12px; line-height: 1.75; color: #7b8799; }
-.tm-token-help code { background: #f1f5fb; border: 1px solid #e3eaf4; border-radius: 5px; padding: 0 4px; font-size: 11.5px; color: #3b4f73; }
 
 .tm-alert { display: flex; align-items: center; gap: 8px; padding: 10px 14px; border-radius: 11px; font-size: 13px; line-height: 1.6; margin-bottom: 14px; }
-.tm-alert.warn { background: #fff7e8; border: 1px solid #ffe2ad; color: #a15c00; }
 .tm-alert.err { background: #fff1f1; border: 1px solid #ffd2d2; color: #c22f2f; }
 .tm-alert :deep(svg) { flex-shrink: 0; }
 .tm-alert-link { margin-left: auto; border: none; background: none; color: #2f6bff; font-weight: 700; cursor: pointer; font-size: 13px; }
@@ -499,9 +322,6 @@ watch(() => ojAuth.loggedIn, (v) => {
   .tm-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @media (max-width: 920px) {
-  .tm-login { grid-template-columns: 1fr; }
-  .tm-login-left { padding: 28px 26px; }
-  .tm-login-right { padding: 26px; }
   .tm-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .tm-tools { margin-left: 0; }
 }

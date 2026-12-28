@@ -1,35 +1,33 @@
 <script setup>
-import { computed, onMounted } from 'vue'
+import { computed, onMounted, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { state, loadAll } from './lib/store'
-import { loadServerSettings, testOjConnection } from './lib/api'
 import { ojAuth, loadOjAuth } from './lib/teams'
 import Icon from './components/Icon.vue'
 import ToastHost from './components/ToastHost.vue'
+import LoginGate from './components/LoginGate.vue'
 
 const route = useRoute()
 
 const bare = computed(() => !!route.meta.bare)
 
-const ojTeacherName = computed(() => {
-  if (!ojAuth.loggedIn) return ''
-  return ojAuth.user?.nickname || ojAuth.user?.realname || '新东方 OJ 教师'
+const teacherName = computed(() => {
+  const u = ojAuth.user || {}
+  return u.nickname || u.realname || u.username || '教师'
 })
-const teacherName = computed(() => ojTeacherName.value || state.settings.teacherName || '方老师')
 const teacherRole = computed(() => {
-  if (!ojAuth.loggedIn) return '授课教师'
   const school = ojAuth.user?.school
   return school ? `${school} · 教师` : '新东方 OJ 教师'
 })
 const avatarChar = computed(() => teacherName.value.slice(0, 1) || '师')
 const ojAvatar = computed(() => (ojAuth.loggedIn && ojAuth.user?.avatar ? ojAuth.user.avatar : ''))
 
-const connOk = computed(() => state.serverOnline && state.connection.ok)
-const connLabel = computed(() => {
-  if (!state.serverOnline) return '服务未连接'
-  if (!state.connection.ok) return 'API 未连接'
-  return state.connection.mode === 'demo' ? '演示模式 · 已连接' : 'API 已连接'
-})
+let loadingData = false
+async function loadAppData() {
+  if (loadingData) return
+  loadingData = true
+  try { await loadAll() } finally { loadingData = false }
+}
 
 function navActive(key) {
   if (key === 'problems') return route.name === 'problems'
@@ -40,22 +38,36 @@ function navActive(key) {
 }
 
 onMounted(async () => {
-  loadOjAuth().catch(() => {})
-  await loadAll()
-  const s = await loadServerSettings()
-  if (!s) return
-  if (s.demoMode) {
-    state.connection = { ok: true, checked: true, mode: 'demo', latency: 0, message: '演示模式 · 使用内置示例题面' }
-  } else if (s.token) {
-    await testOjConnection()
-  }
+  await loadOjAuth()
+})
+
+watch(() => ojAuth.loggedIn, (v) => {
+  if (v) loadAppData()
+  else state.ready = false
 })
 </script>
 
 <template>
-  <template v-if="bare">
+  <!-- 检查教师登录态 -->
+  <div v-if="!ojAuth.loaded" class="gate-boot">
+    <div class="boot-brand">
+      <div class="brand-logo">解</div>
+      <div>
+        <div class="brand-name">题解工坊</div>
+        <div class="brand-sub">XDFOJ 题解系统</div>
+      </div>
+    </div>
+    <div class="boot-status"><span class="boot-spin"></span> 正在检查教师登录态…</div>
+  </div>
+
+  <!-- 未登录：全站只显示教师账号登录门（含打印页） -->
+  <LoginGate v-else-if="!ojAuth.loggedIn" />
+
+  <!-- 打印页：已登录后不带应用外壳 -->
+  <template v-else-if="bare">
     <router-view />
   </template>
+
   <template v-else>
     <header class="topbar">
       <router-link to="/problems" class="brand" title="题解工坊">
@@ -82,11 +94,11 @@ onMounted(async () => {
       </nav>
 
       <div class="topbar-right">
-        <router-link to="/settings" class="api-pill" :class="{ off: !connOk }" :title="state.connection.message">
-          <span class="dot" :style="{ background: connOk ? 'var(--green)' : 'var(--orange)' }"></span>
-          {{ connLabel }}
+        <router-link to="/settings" class="api-pill" title="新东方 OJ 教师账号已登录">
+          <span class="dot" style="background: var(--green)"></span>
+          账号已登录
         </router-link>
-        <router-link to="/teams" class="user-box" :title="ojAuth.loggedIn ? '新东方 OJ 教师登录态已连接，点击查看团队' : '点击查看新东方 OJ 教师团队'">
+        <router-link to="/settings" class="user-box" title="查看教师账号信息">
           <div class="avatar">
             <img v-if="ojAvatar" :src="ojAvatar" alt="" class="avatar-img" />
             <template v-else>{{ avatarChar }}</template>
@@ -116,6 +128,26 @@ main { min-height: calc(100vh - 64px); }
 a.user-box { text-decoration: none; color: inherit; cursor: pointer; border-radius: 10px; padding: 4px 8px 4px 14px; transition: background .15s; }
 a.user-box:hover { background: #F5F8FD; }
 .avatar-img { width: 100%; height: 100%; object-fit: cover; border-radius: 50%; display: block; }
+
+.gate-boot {
+  min-height: 100vh; display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: 18px; background: var(--bg, #F5F6F9);
+}
+.boot-brand { display: flex; align-items: center; gap: 11px; }
+.boot-brand .brand-logo {
+  width: 38px; height: 38px; border-radius: 10px; background: var(--primary, #3D63F5);
+  color: #fff; display: flex; align-items: center; justify-content: center; font-size: 18px; font-weight: 800;
+}
+.boot-brand .brand-name { font-size: 17px; font-weight: 800; line-height: 1.25; color: var(--ink, #1B2437); }
+.boot-brand .brand-sub { font-size: 11.5px; color: var(--ink-3, #8E97AB); line-height: 1.45; margin-top: 1px; }
+.boot-status { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; color: var(--ink-2, #5C6780); }
+.boot-spin {
+  width: 14px; height: 14px; border-radius: 50%; display: inline-block;
+  border: 2px solid #D7DEEA; border-top-color: var(--primary, #3D63F5);
+  animation: boot-rotate .7s linear infinite;
+}
+@keyframes boot-rotate { to { transform: rotate(360deg); } }
+
 @media (max-width: 1100px) {
   .topbar { gap: 12px; padding: 0 16px; }
   .brand-text, .brand-sub { display: none; }

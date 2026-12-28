@@ -129,16 +129,13 @@ function buildUrl(cfg, pathname, params = {}) {
   for (const [k, v] of Object.entries(params)) {
     if (v !== undefined && v !== null && v !== '') u.searchParams.set(k, v)
   }
-  if (cfg.authType === 'query' && cfg.token) {
-    u.searchParams.set(cfg.tokenQueryName || 'token', cfg.token)
-  }
   return u.toString()
 }
 
-function authHeaders(cfg) {
+// 题目接口统一使用当前教师账号登录态调用，不再读取配置文件里的 API Token
+function teacherHeaders(token) {
   const headers = { Accept: 'application/json' }
-  if (cfg.authType === 'bearer' && cfg.token) headers.Authorization = 'Bearer ' + cfg.token
-  else if (cfg.authType === 'header' && cfg.token) headers[cfg.tokenHeaderName || 'Authorization'] = cfg.token
+  if (token) headers.Authorization = token
   return headers
 }
 
@@ -271,11 +268,11 @@ function normalizeProblem(raw, fallbackId) {
   }
 }
 
-async function callRealProblem(cfg, ojId) {
+async function callRealProblem(cfg, ojId, token) {
   const url = buildUrl(cfg, cfg.problemPath || '/get-problem-detail', {
     [cfg.problemIdParam || 'problemId']: ojId
   })
-  const res = await fetchWithTimeout(url, { headers: authHeaders(cfg) })
+  const res = await fetchWithTimeout(url, { headers: teacherHeaders(token) })
   const text = await res.text()
   let json = null
   try {
@@ -286,7 +283,7 @@ async function callRealProblem(cfg, ojId) {
   if (!res.ok) {
     const m = json?.msg || json?.message || ''
     if (res.status === 401 || res.status === 403) {
-      throw new Error(`OJ 接口鉴权失败 HTTP ${res.status}${m ? '：' + m : ''}（题面接口公开可读，可把鉴权方式改为「无需鉴权」）`)
+      throw new Error(`OJ 接口鉴权失败 HTTP ${res.status}${m ? '：' + m : ''}，请重新登录教师账号`)
     }
     throw new Error(`OJ 接口返回 HTTP ${res.status}${m ? '：' + m : ''}`)
   }
@@ -315,11 +312,11 @@ async function callRealProblem(cfg, ojId) {
 
 // 题目列表：GET /get-problem-list?currentPage&limit&keyword&difficulty&tagId
 // 返回 data.records[]: { pid（内部数字 id）, problemId（题号）, title, difficulty, tags[], ac, ... }
-async function callRealProblemList(cfg, { keyword = '', page = 1, limit = 10, difficulty = '', tagId = '' } = {}) {
+async function callRealProblemList(cfg, { keyword = '', page = 1, limit = 10, difficulty = '', tagId = '' } = {}, token) {
   const url = buildUrl(cfg, cfg.listPath || '/get-problem-list', {
     currentPage: page, limit, keyword, difficulty, tagId
   })
-  const res = await fetchWithTimeout(url, { headers: authHeaders(cfg) }, 12000)
+  const res = await fetchWithTimeout(url, { headers: teacherHeaders(token) }, 12000)
   const text = await res.text()
   let json = null
   try { json = JSON.parse(text) } catch { /* ignore */ }
@@ -388,7 +385,7 @@ function normalizeCatalogRows(records) {
   return out
 }
 
-async function runCatalogSync(cfg) {
+async function runCatalogSync(cfg, token) {
   const startedAt = new Date().toISOString()
   Object.assign(catalogStatus, {
     syncing: true, error: '', lastAdded: 0, upToDate: false, startedAt, finishedAt: '',
@@ -403,9 +400,8 @@ async function runCatalogSync(cfg) {
       catalogStatus.progress = { page: 1, totalPages: 1, fetched: items.length, total }
       await sleep(260)
     } else {
-      if (cfg.authType && cfg.authType !== 'none' && !cfg.token) throw new Error('请先填写 API Token')
       const LIMIT = 500
-      const first = await callRealProblemList(cfg, { page: 1, limit: LIMIT })
+      const first = await callRealProblemList(cfg, { page: 1, limit: LIMIT }, token)
       total = first.total
       let pages = Math.max(1, first.pages, Math.ceil((total || first.records.length) / LIMIT))
       const pageMap = new Map([[1, first.records]])
@@ -420,7 +416,7 @@ async function runCatalogSync(cfg) {
           let lastErr = null
           for (let attempt = 0; attempt < 3; attempt++) {
             try {
-              const r = await callRealProblemList(cfg, { page: p, limit: LIMIT })
+              const r = await callRealProblemList(cfg, { page: p, limit: LIMIT }, token)
               pageMap.set(p, r.records)
               fetched += r.records.length
               pagesDone++
@@ -461,7 +457,7 @@ async function runCatalogSync(cfg) {
   }
 }
 
-async function triggerCatalogSync(auto) {
+async function triggerCatalogSync(auto, token) {
   if (catalogStatus.syncing) return publicCatalogStatus()
   const cfg = await readConfig()
   const mode = cfg.demoMode ? 'demo' : 'real'
@@ -477,7 +473,7 @@ async function triggerCatalogSync(auto) {
     syncing: true, error: '', lastAdded: 0, upToDate: false, startedAt: new Date().toISOString(), finishedAt: '',
     progress: { page: 0, totalPages: 0, fetched: 0, total: 0 }
   })
-  runCatalogSync(cfg).catch((e) => Object.assign(catalogStatus, { syncing: false, error: e.message || String(e) }))
+  runCatalogSync(cfg, token).catch((e) => Object.assign(catalogStatus, { syncing: false, error: e.message || String(e) }))
   return publicCatalogStatus()
 }
 
@@ -540,16 +536,28 @@ async function publicOjAuthState() {
   if (!s?.token) return { ok: true, loggedIn: false, expired: false }
   const exp = jwtExpMs(s.token)
   const expired = !!exp && exp < Date.now()
+  const nonTeacher = !!s.user && String(s.user.isTeacher ?? '1') !== '1'
   return {
     ok: true,
-    loggedIn: !expired,
+    loggedIn: !expired && !nonTeacher,
     expired,
+    error: nonTeacher ? '仅支持新东方 OJ 教师账号访问' : '',
     user: slimOjUser(s.user) || { uid: '', username: '', nickname: '新东方 OJ 教师', avatar: '', school: '', isTeacher: '1', email: '', realname: '', titleName: '', titleColor: '' },
     loginAt: s.loginAt || '',
     method: s.method || 'browser',
     source: s.browser ? `${s.browser}${s.profile ? ' · ' + s.profile : ''}` : '',
     expiresAt: exp ? new Date(exp).toISOString() : ''
   }
+}
+
+/** 校验本机教师登录态：未登录 / 已过期 / 非教师账号一律不可访问系统接口 */
+async function requireTeacherSession() {
+  const s = await readOjSession()
+  if (!s?.token) return { ok: false, error: '请先登录新东方 OJ 教师账号' }
+  const exp = jwtExpMs(s.token)
+  if (exp && exp < Date.now()) return { ok: false, error: '新东方 OJ 教师登录已过期，请重新登录' }
+  if (s.user && String(s.user.isTeacher ?? '1') !== '1') return { ok: false, error: '仅支持新东方 OJ 教师账号访问' }
+  return { ok: true, session: s }
 }
 
 /** 调用新东方 OJ 开放接口（带教师 Authorization 令牌），统一处理 { status, data, msg } 结构 */
@@ -978,6 +986,11 @@ async function handleApi(req, res, url) {
     return sendJson(res, 200, { ok: true, loggedIn: false, expired: false })
   }
 
+  // 除健康检查与登录相关接口外，其余 API 全部要求有效的新东方 OJ 教师账号登录态
+  const gate = await requireTeacherSession()
+  if (!gate.ok) return sendJson(res, 401, { ok: false, code: 'NEED_LOGIN', error: gate.error })
+  const teacherToken = gate.session.token
+
   if (pathname === '/api/oj/teams' || pathname.startsWith('/api/oj/teams/')) {
     return handleTeamProxy(req, res, url, pathname)
   }
@@ -1047,7 +1060,7 @@ async function handleApi(req, res, url) {
   if (pathname === '/api/catalog/sync' && req.method === 'POST') {
     try {
       const body = await readBody(req)
-      return sendJson(res, 200, await triggerCatalogSync(!!body.auto))
+      return sendJson(res, 200, await triggerCatalogSync(!!body.auto, teacherToken))
     } catch (err) {
       return sendJson(res, 500, { ok: false, error: err.message || String(err) })
     }
@@ -1084,9 +1097,8 @@ async function handleApi(req, res, url) {
           sampleTitle: sample.title
         })
       }
-      if (!cfg.token && cfg.authType !== 'none') throw new Error('请先填写 API Token')
       const sampleId = demoProblems[0].ojId
-      const problem = await callRealProblem(cfg, sampleId)
+      const problem = await callRealProblem(cfg, sampleId, teacherToken)
       const latency = Date.now() - started
       if (!body.settings) {
         await writeConfig({ ...saved, lastTest: { ok: true, latency, at: new Date().toISOString(), message: '连接正常' } })
@@ -1119,7 +1131,7 @@ async function handleApi(req, res, url) {
         await new Promise((r) => setTimeout(r, 160))
         return sendJson(res, 200, { ok: true, demo: true, problem: { ...found, samples: found.samples.map((s) => ({ ...s })), tags: [...found.tags] } })
       }
-      const problem = await callRealProblem(cfg, ojId)
+      const problem = await callRealProblem(cfg, ojId, teacherToken)
       return sendJson(res, 200, { ok: true, demo: false, problem })
     } catch (err) {
       return sendJson(res, 502, { ok: false, error: err.message || String(err) })
@@ -1150,7 +1162,7 @@ async function handleApi(req, res, url) {
         keyword, page, limit,
         difficulty: String(pick('difficulty', '')),
         tagId: String(pick('tagId', ''))
-      })
+      }, teacherToken)
       return sendJson(res, 200, { ok: true, demo: false, ...data })
     } catch (err) {
       return sendJson(res, 502, { ok: false, error: err.message || String(err) })

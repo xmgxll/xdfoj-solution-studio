@@ -1,6 +1,8 @@
-// 前端与本地 Node 服务的通信：设置、XDFOJ 题面实时获取、题号登记、OJ 全量题目目录同步
+// 前端与本地 Node 服务的通信：XDFOJ 题面实时获取、题号登记、OJ 全量题目目录同步
+// 接口全部由服务端按当前教师登录态鉴权，前端不再读写 API 配置。
 // 重要：题面不落库，只缓存在 state.statements（内存），刷新页面即丢弃，下次打开重新从 OJ 取。
 import { state, addProblem, stmtKey, setCatalog } from './store'
+import { markOjExpired } from './teams'
 import { nowISO } from './utils'
 
 async function jsonFetch(url, options = {}) {
@@ -13,64 +15,14 @@ async function jsonFetch(url, options = {}) {
     throw new Error('本地服务返回了非 JSON 内容，请确认已通过 npm start 启动')
   }
   if (!data) throw new Error('本地服务无响应')
+  if (res.status === 401 || data.code === 'NEED_LOGIN') {
+    const msg = data.error || '教师登录已失效，请重新登录'
+    markOjExpired(msg)
+    const err = new Error(msg)
+    err.code = 'NEED_LOGIN'
+    throw err
+  }
   return data
-}
-
-export async function loadServerSettings() {
-  try {
-    const data = await jsonFetch('/api/settings')
-    state.settings = { ...state.settings, ...data }
-    state.serverOnline = true
-    const noAuthNeeded = data.demoMode || data.authType === 'none' || !!data.token
-    state.connection = {
-      ok: noAuthNeeded,
-      checked: false,
-      mode: data.demoMode ? 'demo' : 'real',
-      latency: 0,
-      message: data.demoMode
-        ? '演示模式 · 使用内置示例题面'
-        : (data.token ? '已配置 Token，待测试' : (data.authType === 'none' ? '真实 OJ 接口已就绪（公开可读，无需 Token），待测试' : '尚未配置 Token'))
-    }
-    return data
-  } catch (e) {
-    state.serverOnline = false
-    state.connection = { ok: false, checked: true, mode: 'offline', latency: 0, message: '本地服务未启动（请运行 npm start）' }
-    return null
-  }
-}
-
-export async function persistSettings(patch) {
-  const data = await jsonFetch('/api/settings', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(patch || {})
-  })
-  state.settings = { ...state.settings, ...data }
-  state.serverOnline = true
-  return state.settings
-}
-
-export async function testOjConnection(override = null) {
-  try {
-    const data = await jsonFetch('/api/oj/test', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(override ? { settings: override } : {})
-    })
-    const mode = data.mode || 'real'
-    state.connection = {
-      ok: !!data.ok,
-      checked: true,
-      mode,
-      latency: data.latency || 0,
-      message: data.message || (data.ok ? '连接正常' : '连接失败'),
-      sampleTitle: data.sampleTitle || ''
-    }
-    return data
-  } catch (e) {
-    state.connection = { ok: false, checked: true, mode: 'offline', latency: 0, message: e.message || '无法访问本地服务' }
-    return { ok: false, message: e.message }
-  }
 }
 
 export async function fetchOjProblem(ojId) {
