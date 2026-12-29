@@ -217,10 +217,30 @@ const testingId = ref('')
 const doubaoModels = ref([])
 const doubaoModelsLoading = ref(false)
 const doubaoModelsError = ref('')
+const rateEditing = ref(false)
+const customEditing = ref(false)
 let doubaoModelsKey = ''
 let doubaoLoadTimer = null
+let doubaoLoadSeq = 0
 const isWorkbuddyForm = computed(() => providerForm.value.type === 'cli' && /workbuddy|codebuddy/i.test([providerForm.value.name, providerForm.value.command, providerForm.value.argsText].join(' ')))
 const isDoubaoForm = computed(() => providerForm.value.type === 'cli' && /doubao/i.test([providerForm.value.name, providerForm.value.command, providerForm.value.argsText].join(' ')))
+const isListForm = computed(() => isWorkbuddyForm.value || isDoubaoForm.value)
+const customSelectValue = computed({
+  get() { return customEditing.value ? '__custom__' : (providerForm.value.model || '__custom__') },
+  set(v) {
+    if (v === '__custom__') {
+      customEditing.value = true
+    } else {
+      customEditing.value = false
+      providerForm.value.model = v
+    }
+  }
+})
+function formRateNumber() {
+  const raw = String(providerForm.value.creditRateText ?? '').trim()
+  const n = Number(raw)
+  return raw !== '' && Number.isFinite(n) && n >= 0 ? Math.min(999, n) : 0
+}
 
 function blankProvider() {
   return {
@@ -233,12 +253,14 @@ function doubaoFormKey() {
   const f = providerForm.value
   return [f.name, f.command, f.argsText, f.cwd, f.shell].join('\n')
 }
+const doubaoLoadKey = computed(() => isDoubaoForm.value ? doubaoFormKey() : '')
 async function loadDoubaoModels(force = false) {
-  if (!isDoubaoForm.value || doubaoModelsLoading.value) return
+  if (!isDoubaoForm.value) return
   const key = doubaoFormKey()
   if (!force && doubaoModelsKey === key && doubaoModels.value.length) return
+  const seq = ++doubaoLoadSeq
   const f = providerForm.value
-  if (doubaoModelsKey !== key) doubaoModels.value = []
+  if (doubaoModelsKey !== key || force) doubaoModels.value = []
   doubaoModelsLoading.value = true
   doubaoModelsError.value = ''
   try {
@@ -247,7 +269,7 @@ async function loadDoubaoModels(force = false) {
       args: String(f.argsText || '').split(/\r?\n/).map((x) => x.trim()).filter(Boolean),
       cwd: f.cwd, shell: f.shell
     })
-    if (doubaoFormKey() !== key) return
+    if (seq !== doubaoLoadSeq || doubaoFormKey() !== key) return
     doubaoModels.value = list
     doubaoModelsKey = key
     let match = list.find((m) => m.id === providerForm.value.model)
@@ -255,20 +277,25 @@ async function loadDoubaoModels(force = false) {
       const byName = list.find((m) => m.name === providerForm.value.model)
       if (byName) { providerForm.value.model = byName.id; match = byName }
     }
+    if (!providerForm.value.model) {
+      const def = list.find((m) => m.isDefault) || list[0]
+      if (def) { providerForm.value.model = def.id; match = def }
+    }
     if (match) providerForm.value.modelName = match.name
   } catch (e) {
-    if (doubaoFormKey() === key) doubaoModelsError.value = e.message || '读取豆包模型失败'
+    if (seq === doubaoLoadSeq && doubaoFormKey() === key) doubaoModelsError.value = e.message || '读取豆包模型失败'
   } finally {
-    doubaoModelsLoading.value = false
+    if (seq === doubaoLoadSeq) doubaoModelsLoading.value = false
   }
 }
 function onDoubaoModelChange() {
   const m = doubaoModels.value.find((x) => x.id === providerForm.value.model)
   if (m) providerForm.value.modelName = m.name
 }
-watch(isDoubaoForm, (yes) => {
+watch(doubaoLoadKey, (key) => {
   clearTimeout(doubaoLoadTimer)
-  if (!yes || !providerModalOpen.value) return
+  if (!key || !providerModalOpen.value) return
+  if (doubaoModelsKey === key && doubaoModels.value.length) return
   doubaoLoadTimer = setTimeout(() => { loadDoubaoModels() }, 400)
 })
 watch(providerModalOpen, (open) => {
@@ -278,6 +305,12 @@ watch(providerModalOpen, (open) => {
 function openProvider(p = null) {
   modalTest.value = { ok: null, text: '' }
   doubaoModelsError.value = ''
+  rateEditing.value = false
+  clearTimeout(doubaoLoadTimer)
+  doubaoLoadSeq++
+  doubaoModels.value = []
+  doubaoModelsKey = ''
+  doubaoModelsLoading.value = false
   if (p) {
     const form = { ...blankProvider(), ...p, argsText: (p.args || []).join('\n'), creditRateText: formatRateText(p.creditRate ?? 1) }
     if (isWorkbuddyProvider(p)) {
@@ -285,21 +318,34 @@ function openProvider(p = null) {
       form.model = m.id
       form.creditRate = m.rate
       form.creditRateText = formatRateText(m.rate)
+      customEditing.value = false
     } else {
       form.model = providerModelId(p)
+      customEditing.value = false
     }
     providerForm.value = form
   } else {
     providerForm.value = blankProvider()
+    customEditing.value = true
   }
   providerModalOpen.value = true
   if (isDoubaoForm.value) loadDoubaoModels(true)
 }
+watch(isDoubaoForm, (yes) => {
+  if (!yes) { rateEditing.value = false; doubaoModelsError.value = '' }
+})
+watch(() => providerForm.value.type, (type) => {
+  if (type !== 'cli') { rateEditing.value = false; doubaoModelsError.value = '' }
+})
 function normalizeRateText() {
   const raw = String(providerForm.value.creditRateText ?? '').trim()
   if (raw === '') return
   const n = Number(raw)
   if (Number.isFinite(n) && n >= 0) providerForm.value.creditRateText = formatRateText(n)
+}
+function finishRateEdit() {
+  normalizeRateText()
+  rateEditing.value = false
 }
 function providerPayload() {
   const f = providerForm.value
@@ -317,13 +363,15 @@ function providerPayload() {
     p.args = setModelArgs(p.args, m.id, true)
     p.creditRate = m.rate
   } else {
-    if (p.type === 'cli') p.args = setModelArgs(p.args, p.model, false)
+    if (p.type === 'cli') p.args = setModelArgs(p.args, p.model, isDoubao)
     const raw = String(f.creditRateText ?? '').trim()
     const r = Number(raw)
     p.creditRate = raw !== '' && Number.isFinite(r) && r >= 0 ? Math.min(999, Math.round(r * 100) / 100) : NaN
     if (isDoubao) {
       const m = doubaoModels.value.find((x) => x.id === p.model)
       p.modelName = m ? m.name : String(f.modelName || '').trim()
+    } else {
+      p.modelName = ''
     }
   }
   delete p.costTier
@@ -926,19 +974,39 @@ onBeforeUnmount(() => { if (pollTimer) clearInterval(pollTimer) })
             <option v-if="providerForm.model && !WORKBUDDY_MODELS.some((m) => m.id === providerForm.model)" :value="providerForm.model">{{ modelRateText(providerForm.model, providerForm.creditRate) }}</option>
             <option v-for="m in WORKBUDDY_MODELS" :key="m.id" :value="m.id">{{ modelRateText(m.name, m.rate) }}</option>
           </select>
-          <div v-else class="model-rate-box">
-            <select v-if="isDoubaoForm" v-model="providerForm.model" class="model-rate-select" @change="onDoubaoModelChange">
-              <option v-if="providerForm.model && !doubaoModels.some((m) => m.id === providerForm.model)" :value="providerForm.model">{{ providerForm.modelName || providerForm.model }}</option>
-              <option v-for="m in doubaoModels" :key="m.id" :value="m.id">{{ m.name }}</option>
+          <template v-else-if="isDoubaoForm">
+            <select v-model="providerForm.model" class="select" @change="onDoubaoModelChange">
+              <option v-if="!providerForm.model" value="" disabled>读取模型…</option>
+              <option v-if="providerForm.model && !doubaoModels.some((m) => m.id === providerForm.model)" :value="providerForm.model">{{ modelRateText(providerForm.modelName || providerForm.model, formRateNumber()) }}</option>
+              <option v-for="m in doubaoModels" :key="m.id" :value="m.id">{{ modelRateText(m.name, formRateNumber()) }}</option>
             </select>
-            <input v-else v-model="providerForm.model" class="model-name-input mono" type="text" placeholder="模型名" />
-            <span class="rate-sep">·</span>
-            <span class="rate-edit">
-              <span class="rate-label">积分 x</span>
-              <input v-model="providerForm.creditRateText" class="rate-value mono" type="text" inputmode="decimal" aria-label="积分倍率" @blur="normalizeRateText" />
-            </span>
-          </div>
-          <div v-if="isDoubaoForm && doubaoModelsError" class="field-tip err-text">{{ doubaoModelsError }}</div>
+            <div class="field-tip rate-tip">
+              <template v-if="!rateEditing">
+                当前按积分 {{ creditText(formRateNumber()) }} 计
+                <button class="link-btn" type="button" @click="rateEditing = true">改</button>
+              </template>
+              <span v-else class="rate-inline-edit">
+                积分倍率 x
+                <input v-model="providerForm.creditRateText" class="rate-inline-input mono" type="text" inputmode="decimal" aria-label="积分倍率" @blur="normalizeRateText" @keydown.enter.prevent="finishRateEdit" />
+                <button class="link-btn" type="button" @click="finishRateEdit">完成</button>
+              </span>
+            </div>
+            <div v-if="doubaoModelsError" class="field-tip err-text">{{ doubaoModelsError }}</div>
+          </template>
+          <template v-else>
+            <select v-model="customSelectValue" class="select">
+              <option v-if="providerForm.model" :value="providerForm.model">{{ modelRateText(providerForm.modelName || providerForm.model, formRateNumber()) }}</option>
+              <option value="__custom__">自定义模型与积分倍率…</option>
+            </select>
+            <div v-if="customSelectValue === '__custom__'" class="model-rate-box custom-rate-box">
+              <input v-model="providerForm.model" class="model-name-input mono" type="text" placeholder="模型名" />
+              <span class="rate-sep">·</span>
+              <span class="rate-edit">
+                <span class="rate-label">积分 x</span>
+                <input v-model="providerForm.creditRateText" class="rate-value mono" type="text" inputmode="decimal" aria-label="积分倍率" @blur="normalizeRateText" />
+              </span>
+            </div>
+          </template>
         </div>
       </div>
       <div class="field">
@@ -1136,11 +1204,14 @@ onBeforeUnmount(() => { if (pollTimer) clearInterval(pollTimer) })
   color: var(--ink); font-size: 13px; font-family: var(--mono);
 }
 .model-name-input { flex: 1; padding: 0; }
-.model-rate-select {
-  flex: 1; min-width: 0; height: 100%; padding: 0 18px 0 0; border: 0; outline: none; cursor: pointer;
-  color: var(--ink); font: inherit; font-size: 13px; appearance: none; text-overflow: ellipsis;
-  background: transparent url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%235C6780' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'><polyline points='6 9 12 15 18 9'/></svg>") no-repeat right 2px center;
+.custom-rate-box { margin-top: 2px; }
+.rate-tip { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.rate-inline-edit { display: inline-flex; align-items: center; gap: 5px; }
+.rate-inline-input {
+  width: 58px; height: 26px; padding: 0 7px; border: 1px solid var(--line); border-radius: 7px;
+  outline: none; background: #fff; color: var(--ink); font-size: 12.5px;
 }
+.rate-inline-input:focus { border-color: var(--primary); }
 .rate-sep { color: var(--ink-3); flex: none; }
 .rate-edit { display: inline-flex; align-items: center; flex: none; }
 .rate-label { color: var(--ink-3); font-size: 12.5px; white-space: nowrap; }
