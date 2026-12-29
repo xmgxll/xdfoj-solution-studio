@@ -736,10 +736,15 @@ onBeforeUnmount(() => {
 .layout-btn { height: 38px; flex: none; }
 .code-lang-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .code-lang-label { font-size: 12px; font-weight: 700; color: var(--ink-2); white-space: nowrap; }
-.lang-seg { display: inline-flex; align-items: center; gap: 2px; padding: 3px; border-radius: 9px; background: #EEF2FB; flex-wrap: wrap; }
-.lang-seg-btn { height: 28px; padding: 0 10px; border: 0; border-radius: 7px; background: transparent; color: var(--ink-2); font-size: 12px; font-weight: 600; white-space: nowrap; cursor: pointer; transition: background .15s, color .15s; }
-.lang-seg-btn:hover { background: #E2E9F8; color: var(--ink); }
-.lang-seg-btn.on { background: var(--primary); color: #fff; font-weight: 700; }
+.lang-seg { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.lang-seg-btn {
+  display: inline-flex; align-items: center; justify-content: center; height: 32px; padding: 0 11px;
+  border: 1px solid transparent; border-radius: 9px; background: #f5f7fb; color: #5d6b82;
+  font-size: 13px; font-weight: 600; white-space: nowrap; cursor: pointer;
+  transition: background .15s, color .15s, border-color .15s;
+}
+.lang-seg-btn:hover { background: #edf2fa; }
+.lang-seg-btn.on { background: var(--primary-50); color: var(--primary); border-color: #D5E0FF; font-weight: 700; }
 .lang-seg-btn:focus-visible { outline: 2px solid rgba(61, 99, 245, .35); outline-offset: 1px; }
 .tree-body { flex: 1 1 auto; min-height: 180px; padding: 10px 12px 8px; overflow-y: auto; overscroll-behavior: contain; display: flex; flex-direction: column; gap: 8px; }
 
