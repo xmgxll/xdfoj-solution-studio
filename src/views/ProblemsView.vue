@@ -543,8 +543,8 @@ onBeforeUnmount(() => {
       <div v-if="state.selectedIds.length" class="float-bar">
         <span class="fb-count">已选 <b>{{ state.selectedIds.length }}</b> 题</span>
         <div class="fb-sep"></div>
-        <button class="fb-btn ai-entry" type="button" @click="goAi"><Icon name="sparkles" :size="15" /> AI 生成</button>
-        <button class="fb-btn primary" type="button" @click="goExport"><Icon name="download" :size="15" /> 导出 PDF</button>
+        <button class="fb-btn" type="button" @click="goAi"><Icon name="sparkles" :size="15" /> AI 生成</button>
+        <button class="fb-btn" type="button" @click="goExport"><Icon name="download" :size="15" /> 导出 PDF</button>
         <button class="fb-btn" type="button" :disabled="exportingPkg" @click="exportSelectedPackage">
           <span v-if="exportingPkg" class="spin"></span><Icon v-else name="package" :size="15" /> 导出数据包
         </button>
@@ -667,13 +667,10 @@ onBeforeUnmount(() => {
 .fb-btn {
   display: inline-flex; align-items: center; gap: 6px; height: 36px; padding: 0 14px;
   border-radius: 10px; border: 0; background: rgba(255, 255, 255, .08); color: #E2E8F0;
-  font-weight: 600; font-size: 13px; transition: background .15s;
+  font-weight: 600; font-size: 13px; cursor: pointer; transition: background .15s, color .15s;
 }
-.fb-btn:hover { background: rgba(255, 255, 255, .16); color: #fff; }
-.fb-btn.primary { background: var(--primary); color: #fff; }
-.fb-btn.primary:hover { background: var(--primary-600); }
-.fb-btn.ai-entry { background: rgba(61, 99, 245, .24); color: #C7D7FF; box-shadow: inset 0 0 0 1px rgba(122, 155, 255, .42); }
-.fb-btn.ai-entry:hover { background: rgba(61, 99, 245, .4); color: #fff; }
+.fb-btn:not(:disabled):hover { background: var(--primary); color: #fff; }
+.fb-btn:disabled { opacity: .55; cursor: default; }
 .fb-btn.ghost { background: transparent; color: #94A3B8; }
 .fb-btn.ghost:hover { color: #fff; background: rgba(255, 255, 255, .08); }
 .bar-enter-active, .bar-leave-active { transition: opacity .2s, transform .2s; }
