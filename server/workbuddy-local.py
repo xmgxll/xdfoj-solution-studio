@@ -2,15 +2,16 @@
 """通过 WorkBuddy 桌面端已登录的本地 CLI 服务执行一次提示词。
 
 桌面端启动后会运行一个已登录的 codebuddy --serve 子进程；本脚本读取它的
-本地端口和 gateway 密码，用 ACP 协议创建独立会话、切换模型并执行提示词。
+本地端口和 gateway 密码，用 ACP 协议创建/复用会话并执行提示词。
+支持通过 --session-file 复用同一任务对话，通过 --followup-file 传入续聊提示词。
 需要：WorkBuddy 桌面端正在运行并已登录；Python 环境装有 psutil、requests。
 """
 import json
 import os
 import sys
+import time
 import urllib.error
 import urllib.request
-import uuid
 
 import psutil
 import requests
@@ -18,6 +19,11 @@ import requests
 
 def find_host():
     """返回 (base_url, password)。优先找带 gateway 密码的 WorkBuddy CLI host 进程。"""
+    env_base = os.environ.get('SOLUTION_STUDIO_WORKBUDDY_BASE', '').strip().rstrip('/')
+    env_pw = os.environ.get('SOLUTION_STUDIO_WORKBUDDY_PASSWORD', '')
+    if env_base and env_pw:
+        return env_base, env_pw
+
     candidates = []
     for p in psutil.process_iter(['pid', 'name', 'cmdline']):
         try:
@@ -73,6 +79,39 @@ def arg_value(argv, name):
         if a.startswith(name + '='):
             return a.split('=', 1)[1]
     return ''
+
+
+def read_session_file(path):
+    if not path:
+        return ''
+    try:
+        with open(path, 'r', encoding='utf-8') as f:
+            data = json.load(f)
+        return str(data.get('sessionId') or data.get('session_id') or '').strip()
+    except Exception:
+        return ''
+
+
+def write_session_file(path, sid):
+    if not path:
+        return
+    parent = os.path.dirname(os.path.abspath(path))
+    os.makedirs(parent, exist_ok=True)
+    tmp = path + '.tmp'
+    with open(tmp, 'w', encoding='utf-8') as f:
+        json.dump({'sessionId': sid, 'updatedAt': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())}, f, ensure_ascii=False)
+    os.replace(tmp, path)
+
+
+def emit_session_meta(sid, mode):
+    sys.stderr.write(json.dumps({'type': 'session', 'session_id': sid, 'mode': mode}, ensure_ascii=False) + '\n')
+    sys.stderr.flush()
+
+
+def is_session_error(msg):
+    low = str(msg or '').lower()
+    keys = ['session', '会话', 'not found', '不存在', 'invalid', 'expired', '失效', '未找到', 'unknown', 'closed']
+    return any(k in low for k in keys)
 
 
 class AcpClient:
@@ -135,12 +174,61 @@ class AcpClient:
         raise RuntimeError(f'WorkBuddy 连接提前结束（{method}）')
 
 
+def prompt_session(acp, sid, text, timeout=(10, 560)):
+    chunks = []
+
+    def on_update(obj):
+        params = obj.get('params') or {}
+        upd = params.get('update') or {}
+        if upd.get('sessionUpdate') == 'agent_message_chunk':
+            content = upd.get('content') or {}
+            if content.get('type') == 'text':
+                chunks.append(content.get('text', ''))
+
+    result = acp.call('session/prompt', {
+        'sessionId': sid,
+        'prompt': [{'type': 'text', 'text': text}],
+    }, timeout=timeout, on_update=on_update)
+    stop = result.get('stopReason')
+    out = ''.join(chunks)
+    if stop == 'error' or (not out and stop not in ('end_turn', 'max_tokens', 'max_turn_requests')):
+        raise RuntimeError(f'WorkBuddy 未正常结束（{stop or "unknown"}）')
+    if not out:
+        raise RuntimeError('WorkBuddy 没有返回内容')
+    return out
+
+
+def apply_session_config(acp, sid, model):
+    if model:
+        try:
+            acp.call('session/set_model', {'sessionId': sid, 'modelId': model}, timeout=15)
+        except Exception as e:
+            raise RuntimeError(f'WorkBuddy 切换模型「{model}」失败：{e}')
+    # 允许模型在本机直接执行（只生成题解时通常不会调用工具），避免权限中断请求
+    try:
+        acp.call('session/set_mode', {'sessionId': sid, 'modeId': 'bypassPermissions'}, timeout=10)
+    except Exception:
+        pass
+
+
 def main():
     prompt = sys.stdin.buffer.read().decode('utf-8', 'replace')
     if not prompt.strip():
         print('没有收到提示词', file=sys.stderr)
         return 2
-    model = arg_value(sys.argv[1:], '--model').strip()
+    argv = sys.argv[1:]
+    model = arg_value(argv, '--model').strip()
+    session_file = arg_value(argv, '--session-file').strip()
+    followup_file = arg_value(argv, '--followup-file').strip()
+    followup_prompt = prompt
+    if followup_file:
+        try:
+            with open(followup_file, 'r', encoding='utf-8') as f:
+                text = f.read()
+            if text.strip():
+                followup_prompt = text
+        except Exception:
+            pass
     try:
         base, password = find_host()
     except Exception as e:
@@ -154,6 +242,32 @@ def main():
             'clientCapabilities': {},
             'clientInfo': {'name': 'solution-studio', 'version': '1.0'},
         }, timeout=10)
+
+        existing_sid = read_session_file(session_file)
+        if existing_sid:
+            try:
+                # 新连接上先尝试恢复会话；部分 ACP 实现不支持 session/load，失败不影响直接续聊
+                try:
+                    acp.call('session/load', {
+                        'sessionId': existing_sid,
+                        'cwd': os.getcwd(),
+                        'mcpServers': [],
+                    }, timeout=30)
+                except Exception:
+                    pass
+                apply_session_config(acp, existing_sid, model)
+                text = prompt_session(acp, existing_sid, followup_prompt)
+                emit_session_meta(existing_sid, 'resumed')
+                sys.stdout.buffer.write(text.encode('utf-8'))
+                sys.stdout.buffer.flush()
+                return 0
+            except requests.exceptions.RequestException:
+                raise
+            except Exception as e:
+                if not is_session_error(e):
+                    raise
+                # 会话已失效：回退到新建会话并使用完整提示词
+
         new_sess = acp.call('session/new', {
             'cwd': os.getcwd(),
             'mcpServers': [],
@@ -161,39 +275,10 @@ def main():
         sid = new_sess.get('sessionId')
         if not sid:
             raise RuntimeError('WorkBuddy 没有返回会话 ID')
-
-        if model:
-            try:
-                acp.call('session/set_model', {'sessionId': sid, 'modelId': model}, timeout=15)
-            except Exception as e:
-                raise RuntimeError(f'WorkBuddy 切换模型「{model}」失败：{e}')
-
-        # 允许模型在本机直接执行（只生成题解时通常不会调用工具），避免权限中断请求
-        try:
-            acp.call('session/set_mode', {'sessionId': sid, 'modeId': 'bypassPermissions'}, timeout=10)
-        except Exception:
-            pass
-
-        chunks = []
-
-        def on_update(obj):
-            params = obj.get('params') or {}
-            upd = params.get('update') or {}
-            if upd.get('sessionUpdate') == 'agent_message_chunk':
-                content = upd.get('content') or {}
-                if content.get('type') == 'text':
-                    chunks.append(content.get('text', ''))
-
-        result = acp.call('session/prompt', {
-            'sessionId': sid,
-            'prompt': [{'type': 'text', 'text': prompt}],
-        }, timeout=(10, 560), on_update=on_update)
-        stop = result.get('stopReason')
-        text = ''.join(chunks)
-        if stop == 'error' or (not text and stop not in ('end_turn', 'max_tokens', 'max_turn_requests')):
-            raise RuntimeError(f'WorkBuddy 未正常结束（{stop or "unknown"}）')
-        if not text:
-            raise RuntimeError('WorkBuddy 没有返回内容')
+        apply_session_config(acp, sid, model)
+        text = prompt_session(acp, sid, prompt)
+        write_session_file(session_file, sid)
+        emit_session_meta(sid, 'created')
         sys.stdout.buffer.write(text.encode('utf-8'))
         sys.stdout.buffer.flush()
         return 0

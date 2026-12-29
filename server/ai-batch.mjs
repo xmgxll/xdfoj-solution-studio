@@ -46,6 +46,10 @@ export function createAiBatch({ dataDir, settings, judge, store, codeFinder = nu
           }
         }
       }
+      if (t.aiConversation && typeof t.aiConversation === 'object') {
+        if (!t.aiConversation.sessions || typeof t.aiConversation.sessions !== 'object') t.aiConversation.sessions = {}
+        if (!Array.isArray(t.aiConversation.events)) t.aiConversation.events = []
+      }
     }
     loaded = true
     if (changed) await persist()
@@ -76,6 +80,60 @@ export function createAiBatch({ dataDir, settings, judge, store, codeFinder = nu
   }
   function publicTask(task) { return clone(task) }
 
+  function ensureConversation(task) {
+    if (!task.aiConversation || typeof task.aiConversation !== 'object') {
+      task.aiConversation = {
+        enabled: true,
+        providerId: '',
+        providerName: '',
+        shared: true,
+        sessions: {},
+        events: [],
+        createdAt: nowIso(),
+        updatedAt: nowIso()
+      }
+    }
+    const c = task.aiConversation
+    if (!c.sessions || typeof c.sessions !== 'object') c.sessions = {}
+    if (!Array.isArray(c.events)) c.events = []
+    c.enabled = true
+    c.taskId = task.id
+    return c
+  }
+
+  function recordConversationResult(task, item, result) {
+    if (!result?.provider || !result.shared) return
+    const c = ensureConversation(task)
+    const name = result.provider.name || result.provider.id || 'AI 通道'
+    let msg = ''
+    if (result.recreated) {
+      msg = `原对话已失效，已在 ${name} 新开对话`
+    } else if (result.switched) {
+      msg = result.created || result.recreated
+        ? `已切换通道为 ${name}，新开对话`
+        : `已切换通道为 ${name}，继续使用该通道对话`
+    } else if (result.created) {
+      msg = `已在 ${name} 开启共用对话`
+    } else if (!c.events.length) {
+      msg = `继续使用 ${name} 对话`
+    }
+    if (!msg) return
+    const at = nowIso()
+    c.events.push({ at, msg: msg.slice(0, 300) })
+    if (c.events.length > 50) c.events = c.events.slice(-50)
+    c.updatedAt = at
+    if (item) appendLog(item, msg)
+  }
+
+  async function cleanupConversationFiles(taskId) {
+    const dir = path.join(dataDir, 'ai-sessions')
+    const prefix = String(taskId || '') + '__'
+    try {
+      const files = await fsp.readdir(dir)
+      await Promise.all(files.filter((f) => f.startsWith(prefix)).map((f) => fsp.unlink(path.join(dir, f)).catch(() => {})))
+    } catch { /* 没有会话文件时忽略 */ }
+  }
+
   function feedbackText(verification, languages) {
     const lines = []
     for (const l of languages) {
@@ -101,12 +159,15 @@ export function createAiBatch({ dataDir, settings, judge, store, codeFinder = nu
     return ''
   }
 
-  async function generateDraftWithRetry(task, problem, style, repair, languages, { prefillCodes = {}, acceptedCode = null, validateAccepted = false } = {}) {
+  async function generateDraftWithRetry(task, item, problem, style, repair, languages, { prefillCodes = {}, acceptedCode = null, validateAccepted = false } = {}) {
     let messages = buildMessages({ problem, style, languages, repair, extraPrompt: task.extraPrompt || '', acceptedCode })
     let lastErr = null
     const maxAttempts = validateAccepted && acceptedCode?.matchedLang ? 3 : 2
     for (let attempt = 0; attempt < maxAttempts; attempt++) {
-      const { text, provider } = await settings.callWithFallback(task.providerMode, messages)
+      const conversation = ensureConversation(task)
+      const callResult = await settings.callWithFallback(task.providerMode, messages, { conversation })
+      recordConversationResult(task, item, callResult)
+      const { text, provider } = callResult
       try {
         const draft = parseDraftText(text, languages, prefillCodes)
         if (validateAccepted && acceptedCode?.matchedLang) {
@@ -299,7 +360,7 @@ export function createAiBatch({ dataDir, settings, judge, store, codeFinder = nu
           ? { ...acceptedCode, code: (frozenLang && reusedCodes[frozenLang]) || acceptedCode.code }
           : null
         const roundPrefill = { ...fixedCodes, ...reusedCodes }
-        const { draft: generated, provider } = await generateDraftWithRetry(task, probInfo.problem, style, repair, targetLanguages, {
+        const { draft: generated, provider } = await generateDraftWithRetry(task, item, probInfo.problem, style, repair, targetLanguages, {
           prefillCodes: roundPrefill,
           acceptedCode: roundAccepted,
           validateAccepted: !!frozenLang && !reusedCodes[frozenLang]
@@ -514,8 +575,9 @@ export function createAiBatch({ dataDir, settings, judge, store, codeFinder = nu
         updatedAt: nowIso()
       })
     }
+    const taskId = uid('task')
     const task = {
-      id: uid('task'),
+      id: taskId,
       createdAt: nowIso(),
       updatedAt: nowIso(),
       status: 'queued',
@@ -531,6 +593,17 @@ export function createAiBatch({ dataDir, settings, judge, store, codeFinder = nu
       trainingTitle: trainTitle,
       pauseRequested: false,
       cancelRequested: false,
+      aiConversation: {
+        enabled: true,
+        taskId,
+        providerId: '',
+        providerName: '',
+        shared: true,
+        sessions: {},
+        events: [],
+        createdAt: nowIso(),
+        updatedAt: nowIso()
+      },
       items
     }
     tasks.push(task)
@@ -629,6 +702,7 @@ export function createAiBatch({ dataDir, settings, judge, store, codeFinder = nu
     }
     tasks.splice(idx, 1)
     await persist()
+    await cleanupConversationFiles(task.id)
     return { ok: true }
   }
 

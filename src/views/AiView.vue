@@ -577,6 +577,32 @@ async function removeTask(task) {
   } catch (e) { toast(e.message || '删除失败', 'error') }
 }
 
+function taskConvSession(task) {
+  const c = task?.aiConversation
+  if (!c || !c.providerId) return null
+  return c.sessions?.[c.providerId] || null
+}
+function taskConvSummary(task) {
+  const c = task?.aiConversation
+  if (!c || !c.providerId) return ''
+  const s = taskConvSession(task)
+  const name = c.providerName || 'AI 通道'
+  if (c.shared && s?.sessionId) {
+    const sid = String(s.sessionId)
+    const short = sid.length > 14 ? `${sid.slice(0, 6)}…${sid.slice(-4)}` : sid
+    return `${name} · ${s.turns || 0} 轮 · ${short}`
+  }
+  if (!c.shared) return `${name} · 当前通道不支持共用对话`
+  return `${name} · 等待开启对话`
+}
+function taskConvLastEvent(task) {
+  const events = task?.aiConversation?.events || []
+  return events.length ? events[events.length - 1]?.msg || '' : ''
+}
+function taskConvEvents(task) {
+  return (task?.aiConversation?.events || []).slice(-10)
+}
+
 function taskCount(task, status) { return (task.items || []).filter((it) => it.status === status).length }
 function taskActiveCount(task) {
   return (task.items || []).filter((it) => ['queued', 'generating', 'submitting', 'fixing', 'accepted'].includes(it.status)).length
@@ -788,6 +814,7 @@ onBeforeUnmount(() => { if (pollTimer) clearInterval(pollTimer) })
             还没配置 AI 通道。
             <button class="link-btn" type="button" @click="tab = 'settings'">去添加 →</button>
           </div>
+          <div class="conv-note">同一任务的多道题、重试和修复都共用一个 AI 对话；不同任务各自独立。</div>
           <button
             class="btn btn-primary btn-lg btn-block start-btn"
             type="button"
@@ -832,6 +859,11 @@ onBeforeUnmount(() => { if (pollTimer) clearInterval(pollTimer) })
                 <i>·</i> 待入库 {{ taskCount(task, 'verified') }}
                 <i>·</i> 失败 {{ taskCount(task, 'failed') }}
                 <i>·</i> 进行中 {{ taskActiveCount(task) }}
+              </div>
+              <div v-if="task.aiConversation?.providerId" class="task-conv-row">
+                <span class="badge" :class="task.aiConversation.shared ? 'b-blue' : 'b-gray'">{{ task.aiConversation.shared ? '共用对话' : '单次请求' }}</span>
+                <span class="conv-text ellipsis">{{ taskConvSummary(task) }}</span>
+                <span v-if="taskConvLastEvent(task)" class="muted small ellipsis conv-last">{{ taskConvLastEvent(task) }}</span>
               </div>
               <div class="prog"><div class="prog-inner" :style="{ width: taskProgress(task) + '%' }"></div></div>
             </div>
@@ -1118,6 +1150,21 @@ onBeforeUnmount(() => { if (pollTimer) clearInterval(pollTimer) })
           <span v-if="detailItem.adoptedSolutionId" class="badge b-green">已写入题解库</span>
         </div>
         <div v-if="detailItem.error" class="ai-alert"><Icon name="alert-circle" :size="16" /> {{ detailItem.error }}</div>
+        <div v-if="detailTask?.aiConversation?.providerId" class="conv-box">
+          <div class="conv-box-head">
+            <b>任务共用对话</b>
+            <span class="badge" :class="detailTask.aiConversation.shared ? 'b-blue' : 'b-gray'">{{ detailTask.aiConversation.shared ? '已共享' : '单次请求' }}</span>
+          </div>
+          <div class="conv-box-meta">
+            {{ taskConvSummary(detailTask) }}
+            <template v-if="detailTask.aiConversation.shared"> · {{ detailTask.items?.length || 0 }} 道题共用</template>
+          </div>
+          <div v-if="taskConvEvents(detailTask).length" class="conv-events">
+            <div v-for="(ev, i) in taskConvEvents(detailTask)" :key="i" class="conv-event">
+              <span class="muted mono">{{ fmtTime(ev.at) }}</span> {{ ev.msg }}
+            </div>
+          </div>
+        </div>
         <div v-if="detailItem.styleWarnings?.length" class="warning-box">
           <b>风格提示</b>
           <ul><li v-for="(w, i) in detailItem.styleWarnings" :key="i">{{ w }}</li></ul>
@@ -1212,6 +1259,15 @@ onBeforeUnmount(() => { if (pollTimer) clearInterval(pollTimer) })
 .pick-x { width: 20px; height: 20px; border: 0; border-radius: 6px; background: transparent; color: var(--ink-3); display: inline-flex; align-items: center; justify-content: center; padding: 0; }
 .pick-x:hover { background: var(--red-bg); color: var(--red); }
 .empty-line { color: var(--ink-3); font-size: 13px; padding: 10px 4px; }
+.conv-note { margin: 0 0 10px; color: var(--ink-3); font-size: 12.5px; line-height: 1.55; }
+.task-conv-row { display: flex; align-items: center; gap: 7px; margin-top: 8px; min-width: 0; }
+.conv-text { color: var(--ink-2); font-size: 12.5px; min-width: 0; }
+.conv-last { min-width: 0; flex: 0 1 auto; }
+.conv-box { border: 1px solid var(--line); border-radius: 10px; background: #FAFBFD; padding: 10px 12px; margin-bottom: 12px; }
+.conv-box-head { display: flex; align-items: center; gap: 7px; margin-bottom: 5px; font-size: 13px; }
+.conv-box-meta { color: var(--ink-2); font-size: 12.5px; line-height: 1.5; }
+.conv-events { margin-top: 8px; border-top: 1px solid var(--line); padding-top: 7px; display: grid; gap: 4px; }
+.conv-event { color: var(--ink-2); font-size: 12.5px; line-height: 1.5; }
 .add-row { display: flex; gap: 8px; }
 .add-row .input { flex: 1; min-width: 0; }
 .err-text { color: var(--red); margin-top: 6px; }

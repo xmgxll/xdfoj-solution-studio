@@ -75,6 +75,17 @@ function uid(prefix) {
   return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`
 }
 function str(v) { return String(v ?? '').trim() }
+function isWorkbuddyCli(p = {}) {
+  if (p.type !== 'cli') return false
+  const args = Array.isArray(p.args) ? p.args : []
+  return /workbuddy-local\.py/i.test([p.command, ...args].map((x) => String(x || '')).join(' '))
+}
+function cliConversationKind(p = {}) {
+  if (p.type !== 'cli') return 'stateless'
+  if (isDoubaoCli(p)) return 'doubao'
+  if (isWorkbuddyCli(p)) return 'workbuddy'
+  return 'stateless'
+}
 function strList(v) {
   if (Array.isArray(v)) return v.map((x) => str(x)).filter(Boolean)
   if (typeof v === 'string') return v.split(/\r?\n/).map((x) => x.replace(/^[-*•]\s*/, '').trim()).filter(Boolean)
@@ -329,19 +340,8 @@ export function createAiSettings({ dataDir, rootDir = process.cwd() }) {
     }
   }
 
-  function callCliProvider(p, messages) {
+  function runCliProcess(p, args, stdinText) {
     if (!p.command) return Promise.reject(new Error(`通道「${p.name}」未填写 CLI 命令`))
-    const prompt = messages.map((m) => `【${m.role === 'system' ? '系统指令' : '用户输入'}】\n${m.content}`).join('\n\n')
-    let args = [...(p.args || [])]
-    let stdinText = prompt
-    const hasPromptPlaceholder = args.some((a) => a.includes('{prompt}'))
-    if (hasPromptPlaceholder) {
-      args = args.map((a) => a.replaceAll('{prompt}', prompt))
-      stdinText = ''
-    } else if (p.promptMode === 'arg') {
-      args.push(prompt)
-      stdinText = ''
-    }
     return new Promise((resolve, reject) => {
       let child
       try {
@@ -360,24 +360,200 @@ export function createAiSettings({ dataDir, rootDir = process.cwd() }) {
         try { child.kill() } catch { /* ignore */ }
         finish(new Error(`CLI 超时（${p.timeoutSec} 秒）`))
       }, p.timeoutSec * 1000)
-      child.stdout.on('data', (d) => { stdout += d.toString('utf8'); if (stdout.length > 2 * 1024 * 1024) try { child.kill() } catch {} })
+      child.stdout.on('data', (d) => { stdout += d.toString('utf8'); if (stdout.length > 2 * 1024 * 1024) try { child.kill() } catch { /* ignore */ } })
       child.stderr.on('data', (d) => { stderr += d.toString('utf8'); if (stderr.length > 200000) stderr = stderr.slice(-200000) })
       child.on('error', (e) => finish(new Error(`CLI 启动失败：${e.message}`)))
-      child.on('close', (code) => {
-        if (code !== 0 && !stdout.trim()) {
-          finish(new Error(`CLI 退出码 ${code}${stderr.trim() ? '：' + stderr.trim().slice(-300) : ''}`))
-        } else if (!stdout.trim()) {
-          finish(new Error(`CLI 没有输出内容${stderr.trim() ? '：' + stderr.trim().slice(-200) : ''}`))
-        } else {
-          finish(null, stdout)
-        }
-      })
+      child.on('close', (code) => finish(null, { code, stdout, stderr }))
       if (stdinText) {
         try { child.stdin.write(stdinText); child.stdin.end() } catch { /* ignore */ }
       } else {
         try { child.stdin.end() } catch { /* ignore */ }
       }
     })
+  }
+
+  function cliOutputError(code, stdout, stderr) {
+    const out = String(stdout || '')
+    const err = String(stderr || '').trim()
+    if (code !== 0 && !out.trim()) {
+      return new Error(`CLI 退出码 ${code}${err ? '：' + err.slice(-300) : ''}`)
+    }
+    if (!out.trim()) {
+      return new Error(`CLI 没有输出内容${err ? '：' + err.slice(-200) : ''}`)
+    }
+    return null
+  }
+
+  function prepareCliPrompt(p, prompt) {
+    let args = [...(p.args || [])]
+    let stdinText = prompt
+    const hasPromptPlaceholder = args.some((a) => a.includes('{prompt}'))
+    if (hasPromptPlaceholder) {
+      args = args.map((a) => a.replaceAll('{prompt}', prompt))
+      stdinText = ''
+    } else if (p.promptMode === 'arg') {
+      args.push(prompt)
+      stdinText = ''
+    }
+    return { args, stdinText }
+  }
+
+  function buildFullPrompt(messages) {
+    return (messages || []).map((m) => {
+      const role = m?.role === 'system' ? '系统指令' : m?.role === 'assistant' ? '上一次输出' : '用户输入'
+      return `【${role}】\n${m?.content ?? ''}`
+    }).join('\n\n')
+  }
+
+  function buildFollowupPrompt(messages) {
+    const list = Array.isArray(messages) ? messages : []
+    let last = ''
+    for (let i = list.length - 1; i >= 0; i--) {
+      if (list[i]?.role === 'user' && String(list[i]?.content || '').trim()) {
+        last = String(list[i].content).trim()
+        break
+      }
+    }
+    if (!last) last = String(list[list.length - 1]?.content || '').trim()
+    return `【继续当前对话】继续遵守最开始约定的题解规范与 JSON 输出格式，只处理本次要求，不要重复或引用之前的题目内容。\n\n${last}`
+  }
+
+  function parseSessionMeta(stderr) {
+    const lines = String(stderr || '').split(/\r?\n/)
+    for (let i = lines.length - 1; i >= 0; i--) {
+      const line = lines[i].trim()
+      if (!line.startsWith('{') || !line.includes('session')) continue
+      try {
+        const o = JSON.parse(line)
+        if (o?.type === 'session') {
+          const sid = str(o.session_id ?? o.sessionId)
+          if (sid) return { sessionId: sid, mode: str(o.mode) }
+        }
+      } catch { /* 跳过日志行 */ }
+    }
+    return null
+  }
+
+  function isSessionInvalidError(err) {
+    const msg = String(err?.message || err || '')
+    if (/超时|启动失败/.test(msg)) return false
+    return /session|会话|not found|不存在|invalid|expired|失效|未找到|unknown|resume/i.test(msg)
+  }
+
+  function stripDoubaoSessionArgs(args) {
+    const out = []
+    const list = Array.isArray(args) ? args : []
+    for (let i = 0; i < list.length; i++) {
+      const a = String(list[i] ?? '')
+      if (a === '-c' || a === '--continue') continue
+      if (a === '--resume') {
+        if (i + 1 < list.length && !String(list[i + 1] ?? '').startsWith('-')) i++
+        continue
+      }
+      if (a.startsWith('--resume=')) continue
+      out.push(list[i])
+    }
+    return out
+  }
+
+  async function callStatelessCliProvider(p, messages) {
+    const prompt = buildFullPrompt(messages)
+    const { args, stdinText } = prepareCliPrompt(p, prompt)
+    const r = await runCliProcess(p, args, stdinText)
+    const err = cliOutputError(r.code, r.stdout, r.stderr)
+    if (err) throw err
+    return r.stdout
+  }
+
+  async function callDoubaoCliProvider(p, messages, options = {}) {
+    const meta = options.meta || {}
+    const session = options.session || {}
+    const existingId = str(session.sessionId)
+    const pNoResume = { ...p, args: stripDoubaoSessionArgs(p.args) }
+    const fullPrompt = buildFullPrompt(messages)
+    const followupPrompt = buildFollowupPrompt(messages)
+
+    async function invoke(sid) {
+      const prompt = sid ? followupPrompt : fullPrompt
+      const { args, stdinText } = prepareCliPrompt(pNoResume, prompt)
+      const finalArgs = sid ? ['--resume', sid, ...args] : args
+      const r = await runCliProcess(p, finalArgs, stdinText)
+      const sMeta = parseSessionMeta(r.stderr)
+      const err = cliOutputError(r.code, r.stdout, r.stderr)
+      if (err) {
+        if (sMeta?.sessionId) meta.sessionId = sMeta.sessionId
+        throw err
+      }
+      return { text: r.stdout, sessionId: sMeta?.sessionId || sid || '' }
+    }
+
+    if (existingId) {
+      try {
+        const r = await invoke(existingId)
+        meta.shared = !!r.sessionId
+        meta.sessionId = r.sessionId || existingId
+        meta.resumed = true
+        return r.text
+      } catch (e) {
+        if (!isSessionInvalidError(e)) throw e
+        // 原会话已失效：新建对话，改用完整提示词重新发送
+      }
+    }
+    const r = await invoke('')
+    meta.shared = !!r.sessionId
+    meta.sessionId = r.sessionId
+    meta.created = !existingId
+    meta.recreated = !!existingId
+    meta.resumed = false
+    return r.text
+  }
+
+  async function callWorkbuddyCliProvider(p, messages, options = {}) {
+    const meta = options.meta || {}
+    const conversation = options.conversation || {}
+    const session = options.session || {}
+    const existingId = str(session.sessionId)
+    const dir = path.join(dataDir, 'ai-sessions')
+    await fsp.mkdir(dir, { recursive: true })
+    const safe = (v) => String(v || 'x').replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 80)
+    const base = `${safe(conversation.taskId || 'task')}__${safe(p.id || 'provider')}`
+    const sessionFile = path.join(dir, `${base}.session.json`)
+    const followupFile = path.join(dir, `${base}.followup.txt`)
+    if (existingId) {
+      const tmp = sessionFile + '.tmp'
+      await fsp.writeFile(tmp, JSON.stringify({ sessionId: existingId }), 'utf8')
+      await fsp.rename(tmp, sessionFile)
+    }
+    try {
+      await fsp.writeFile(followupFile, buildFollowupPrompt(messages), 'utf8')
+      const fullPrompt = buildFullPrompt(messages)
+      const { args, stdinText } = prepareCliPrompt(p, fullPrompt)
+      const finalArgs = [...args, '--session-file', sessionFile, '--followup-file', followupFile]
+      const r = await runCliProcess(p, finalArgs, stdinText)
+      const sMeta = parseSessionMeta(r.stderr)
+      const err = cliOutputError(r.code, r.stdout, r.stderr)
+      if (err) {
+        if (sMeta?.sessionId) meta.sessionId = sMeta.sessionId
+        throw err
+      }
+      const sid = sMeta?.sessionId || existingId || ''
+      const mode = sMeta?.mode || (existingId ? 'resumed' : 'created')
+      meta.shared = !!sid
+      meta.sessionId = sid
+      meta.resumed = mode === 'resumed'
+      meta.created = !existingId && mode !== 'resumed'
+      meta.recreated = !!existingId && mode === 'created'
+      return r.stdout
+    } finally {
+      try { await fsp.unlink(followupFile) } catch { /* ignore */ }
+    }
+  }
+
+  async function callCliProvider(p, messages, options = {}) {
+    const kind = options.conversation ? cliConversationKind(p) : 'stateless'
+    if (kind === 'doubao') return callDoubaoCliProvider(p, messages, options)
+    if (kind === 'workbuddy') return callWorkbuddyCliProvider(p, messages, options)
+    return callStatelessCliProvider(p, messages)
   }
 
   function listCliModels(p) {
@@ -446,20 +622,84 @@ export function createAiSettings({ dataDir, rootDir = process.cwd() }) {
     return { models }
   }
 
-  async function callProvider(provider, messages) {
-    if (provider.type === 'cli') return callCliProvider(provider, messages)
+  async function callProvider(provider, messages, options = {}) {
+    if (provider.type === 'cli') return callCliProvider(provider, messages, options)
     return callApiProvider(provider, messages)
   }
 
-  async function callWithFallback(mode, messages) {
+  function ensureConversationSession(conversation, provider) {
+    if (!conversation.sessions || typeof conversation.sessions !== 'object') conversation.sessions = {}
+    if (!conversation.sessions[provider.id]) {
+      conversation.sessions[provider.id] = {
+        sessionId: '', turns: 0, requestCount: 0,
+        createdAt: '', updatedAt: '', status: 'idle', lastError: ''
+      }
+    }
+    return conversation.sessions[provider.id]
+  }
+
+  async function callWithFallback(mode, messages, options = {}) {
     const list = await providersFor(mode)
+    const conversation = options.conversation && options.conversation.enabled !== false ? options.conversation : null
+    let ordered = list
+    if (conversation) {
+      const lockedId = str(conversation.providerId)
+      if (lockedId) {
+        const idx = list.findIndex((p) => p.id === lockedId)
+        if (idx > 0) ordered = [list[idx], ...list.slice(0, idx), ...list.slice(idx + 1)]
+      }
+    }
     let lastErr = null
-    for (const p of list) {
+    for (const p of ordered) {
+      const session = conversation ? ensureConversationSession(conversation, p) : null
+      const meta = {}
       try {
-        const text = await callProvider(p, messages)
-        return { text, provider: p }
+        const text = await callProvider(p, messages, { conversation, session, meta })
+        const shared = meta.shared === true
+        let switched = false
+        if (conversation) {
+          const prev = str(conversation.providerId)
+          switched = !!(prev && prev !== p.id)
+          const now = new Date().toISOString()
+          conversation.providerId = p.id
+          conversation.providerName = p.name
+          conversation.shared = shared
+          conversation.updatedAt = now
+          if (switched) conversation.switchedFrom = prev
+          if (session) {
+            if (meta.sessionId) session.sessionId = str(meta.sessionId)
+            session.updatedAt = now
+            if (shared) {
+              if (meta.created || meta.recreated) {
+                session.turns = 1
+                session.createdAt = now
+              } else {
+                if (!session.createdAt) session.createdAt = now
+                session.turns = (Number(session.turns) || 0) + 1
+              }
+              session.status = 'active'
+              session.lastError = ''
+            } else {
+              session.requestCount = (Number(session.requestCount) || 0) + 1
+              session.lastError = ''
+            }
+          }
+        }
+        return {
+          text,
+          provider: p,
+          shared,
+          created: meta.created === true,
+          recreated: meta.recreated === true,
+          resumed: meta.resumed === true,
+          switched
+        }
       } catch (e) {
         lastErr = e
+        if (conversation && session) {
+          session.lastError = String(e?.message || e).slice(0, 300)
+          session.updatedAt = new Date().toISOString()
+        }
       }
     }
     throw lastErr || new Error('没有可用的 AI 通道')
