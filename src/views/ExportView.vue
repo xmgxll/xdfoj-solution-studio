@@ -1,7 +1,7 @@
 <script setup>
 import { ref, reactive, computed, watch, onMounted, onBeforeUnmount, nextTick } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { state, solutionsOf, savePreset, toast, statementOf, statementEntryOf, catalogOf, toggleSelected } from '../lib/store'
+import { state, solutionsOf, savePreset, toast, statementOf, statementEntryOf, catalogOf, toggleSelected, setSelected } from '../lib/store'
 import { loadStatement, ensureCatalog } from '../lib/api'
 import { ojAuth } from '../lib/teams'
 import { normalizeLang } from '../lib/markdown'
@@ -26,6 +26,13 @@ const SOL_LABELS = { idea: '解题思路', complexity: '复杂度', code: '参�
 /* ---------- 基础数据 ---------- */
 
 const selectedProblems = computed(() => state.problems.filter((p) => state.selectedIds.includes(p.id)))
+const missingSolutionIds = computed(() => selectedProblems.value.filter((p) => solutionsOf(p.id).length === 0).map((p) => p.id))
+
+function goAiFill() {
+  if (!missingSolutionIds.value.length) return
+  setSelected(missingSolutionIds.value)
+  router.push('/ai')
+}
 
 /* 题面实时取自 XDFOJ（内存缓存，不落库；这里只用于显示标题 / 难度徽标） */
 function titleOf(p) {
@@ -502,6 +509,7 @@ onBeforeUnmount(() => {
       </div>
       <div class="row wrap head-actions">
         <span class="sel-pill">已选 <b>{{ selectedProblems.length }}</b> 题</span>
+        <button v-if="missingSolutionIds.length" class="btn ai-entry" type="button" @click="goAiFill"><Icon name="sparkles" :size="15" /> AI 补全题解 <span class="ai-count">{{ missingSolutionIds.length }}</span></button>
         <button class="btn" type="button" :disabled="!selectedProblems.length" @click="openPresetModal"><Icon name="save" :size="15" /> 存为预设</button>
         <button class="btn btn-soft" type="button" :disabled="!selectedProblems.length || previewing" @click="refreshPreview">
           <span v-if="previewing" class="spin"></span><Icon v-else name="refresh" :size="15" /> 刷新预览
@@ -707,6 +715,9 @@ onBeforeUnmount(() => {
 .head-actions { gap: 9px; }
 .sel-pill { display: inline-flex; align-items: center; gap: 4px; height: 36px; padding: 0 13px; border-radius: 10px; background: #EEF2FB; color: var(--ink-2); font-size: 13px; font-weight: 600; white-space: nowrap; }
 .sel-pill b { color: var(--primary); font-size: 15px; margin: 0 1px; }
+.head-actions .btn.ai-entry { background: var(--primary-50); color: var(--primary); box-shadow: inset 0 0 0 1px #D5E0FF; }
+.head-actions .btn.ai-entry:hover { background: #E3EBFF; }
+.head-actions .ai-count { display: inline-flex; align-items: center; justify-content: center; min-width: 19px; height: 19px; padding: 0 5px; border-radius: 6px; background: #fff; color: var(--primary); font-size: 11.5px; font-weight: 800; }
 
 /* 步骤条 */
 .steps { display: flex; align-items: center; gap: 14px; padding: 12px 18px; flex-wrap: wrap; margin-bottom: 18px; }

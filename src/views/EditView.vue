@@ -330,6 +330,14 @@ async function previewPdf() {
   router.push('/export')
 }
 
+async function goAi() {
+  if (!problem.value) return
+  await persistNow()
+  setSelected([problem.value.id])
+  writeLS('studio:lastProblemId', problem.value.id)
+  router.push('/ai')
+}
+
 function backToList() { router.push('/problems') }
 
 function onBeforeUnload() {
@@ -368,6 +376,7 @@ onBeforeUnmount(() => {
           <Icon v-else name="check-circle" :size="15" />
           {{ savedText }}
         </span>
+        <button class="btn ai-entry" type="button" @click="goAi"><Icon name="sparkles" :size="16" /> AI 生成</button>
         <button class="btn" type="button" @click="previewPdf"><Icon name="eye" :size="16" /> 预览 PDF</button>
         <button class="btn btn-primary" type="button" :disabled="saving" @click="manualSave"><Icon name="save" :size="16" /> 保存题解</button>
       </div>
@@ -601,6 +610,8 @@ onBeforeUnmount(() => {
 .crumb-sep { color: var(--ink-3); }
 .crumb-cur { font-weight: 700; color: var(--ink); max-width: 420px; }
 .sub-actions { gap: 10px; }
+.sub-actions .btn.ai-entry { background: var(--primary-50); color: var(--primary); box-shadow: inset 0 0 0 1px #D5E0FF; }
+.sub-actions .btn.ai-entry:hover { background: #E3EBFF; }
 .saved-tip { display: inline-flex; align-items: center; gap: 5px; font-size: 12.5px; color: var(--ink-2); margin-right: 6px; white-space: nowrap; }
 .saved-tip .ic { color: var(--green); }
 .saved-tip.blocked { color: #B54708; }
@@ -728,5 +739,7 @@ onBeforeUnmount(() => {
 @media (max-width: 640px) {
   .cx-grid, .sample-grid { grid-template-columns: 1fr; }
   .sol-body { padding: 14px; }
+  .sub-actions { width: 100%; flex-wrap: wrap; gap: 8px; }
+  .saved-tip { width: 100%; margin-right: 0; }
 }
 </style>

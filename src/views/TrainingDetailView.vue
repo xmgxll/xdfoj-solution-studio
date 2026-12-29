@@ -41,6 +41,7 @@ const showExport = ref(false)
 const exporting = ref('') // '' | 'pdf' | 'zip'
 const exportError = ref('')
 const writingId = ref('')
+const aiPreparing = ref(false)
 
 const authInfo = computed(() => trainingAuthInfo(training.value?.auth))
 const ojTrainingUrl = computed(() => `https://code.xdf.cn/oj/training/${tid.value}/`)
@@ -227,9 +228,9 @@ async function openEdit(row) {
   }
 }
 
-async function ensureLocalProblems() {
+async function ensureLocalProblems(targetRows = selectedRows.value) {
   const ids = []
-  for (const row of selectedRows.value) {
+  for (const row of targetRows) {
     if (row.localId) {
       ids.push(row.localId)
       continue
@@ -238,6 +239,25 @@ async function ensureLocalProblems() {
     if (res?.problem?.id) ids.push(res.problem.id)
   }
   return ids
+}
+
+async function goAi() {
+  if (aiPreparing.value || !unsolvedSelectedCount.value) return
+  aiPreparing.value = true
+  exportError.value = ''
+  try {
+    const targetRows = selectedRows.value.filter((r) => !r.solutionCount)
+    const ids = await ensureLocalProblems(targetRows)
+    if (!ids.length) throw new Error('已选题目没有匹配到本地题号，无法带入 AI 生成')
+    setSelected(ids)
+    showExport.value = false
+    toast(`已选 ${ids.length} 道未写题解题目，进入 AI 生成`)
+    router.push({ name: 'ai' })
+  } catch (e) {
+    toast(e.message || '打开 AI 生成失败', 'error')
+  } finally {
+    aiPreparing.value = ''
+  }
 }
 
 function openExport() {
@@ -390,12 +410,17 @@ watch(tid, (v, old) => {
           <div class="tk-toolbar">
             <div>
               <div class="tk-panel-title"><Icon name="code" :size="17" /> 训练题目 <em>{{ rows.length }}</em></div>
-              <div class="tk-panel-sub">勾选导出题解文件；未写题解可点「写题解」</div>
+              <div class="tk-panel-sub">勾选后可 AI 生成或导出题解文件</div>
             </div>
-            <button class="tm-btn tm-btn-primary tk-export-btn" type="button" :disabled="!selected.length || problemsLoading" @click="openExport">
-              <Icon name="download" :size="15" /> 导出题解文件
-              <span v-if="selected.length" class="tk-btn-count">{{ selected.length }}</span>
-            </button>
+            <div class="tk-actions">
+              <button class="tm-btn tm-btn-soft tk-export-btn" type="button" :disabled="!unsolvedSelectedCount || problemsLoading || !!exporting || !!writingId || aiPreparing" @click="goAi">
+                <span v-if="aiPreparing" class="spin"></span><Icon v-else name="sparkles" :size="15" /> AI 生成
+              </button>
+              <button class="tm-btn tm-btn-primary tk-export-btn" type="button" :disabled="!selected.length || problemsLoading" @click="openExport">
+                <Icon name="download" :size="15" /> 导出题解文件
+                <span v-if="selected.length" class="tk-btn-count">{{ selected.length }}</span>
+              </button>
+            </div>
           </div>
 
           <div v-if="problemsLoading" class="td-state tk-inner-state"><span class="spin"></span> 正在读取题目…</div>
@@ -473,7 +498,7 @@ watch(tid, (v, old) => {
             <div class="tk-foot">
               <span>共 {{ rows.length }} 题</span>
               <span v-if="selected.length">已选 <b>{{ selected.length }}</b> 题 · 已有题解 <b>{{ solvedSelectedCount }}</b><template v-if="unsolvedSelectedCount"> · 未写 {{ unsolvedSelectedCount }}</template></span>
-              <span v-else>勾选题目后可导出题解文件</span>
+              <span v-else>勾选题目后可 AI 生成或导出题解文件</span>
             </div>
           </template>
         </div>
@@ -665,6 +690,7 @@ watch(tid, (v, old) => {
 .tk-panel-title :deep(svg) { color: #2f6bff; }
 .tk-panel-title em { font-style: normal; font-size: 11.5px; font-weight: 700; min-width: 22px; height: 19px; padding: 0 6px; border-radius: 10px; background: #e7efff; color: #2f6bff; display: inline-flex; align-items: center; justify-content: center; }
 .tk-panel-sub { margin-top: 4px; font-size: 12.5px; color: #8b97a9; }
+.tk-actions { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
 .tk-export-btn { height: 39px; padding: 0 16px; font-size: 13.5px; flex-shrink: 0; }
 .tk-btn-count { min-width: 20px; height: 19px; padding: 0 6px; border-radius: 10px; background: rgba(255, 255, 255, .24); color: #fff; font-size: 11.5px; font-weight: 800; display: inline-flex; align-items: center; justify-content: center; }
 
@@ -739,6 +765,7 @@ watch(tid, (v, old) => {
 @media (max-width: 900px) {
   .tk-hero-stats { display: none; }
   .tk-toolbar { flex-direction: column; align-items: stretch; }
+  .tk-actions { align-self: flex-start; flex-wrap: wrap; }
   .tk-export-btn { align-self: flex-start; }
   .tk-locked { padding: 26px 20px 24px; margin-top: 12px; }
 }

@@ -255,6 +255,11 @@ function goExport() {
   router.push('/export')
 }
 
+function goAi() {
+  if (!state.selectedIds.length) return
+  router.push('/ai')
+}
+
 async function exportSelectedPackage() {
   if (!state.selectedIds.length || exportingPkg.value) return
   exportingPkg.value = true
@@ -538,6 +543,7 @@ onBeforeUnmount(() => {
       <div v-if="state.selectedIds.length" class="float-bar">
         <span class="fb-count">已选 <b>{{ state.selectedIds.length }}</b> 题</span>
         <div class="fb-sep"></div>
+        <button class="fb-btn ai-entry" type="button" @click="goAi"><Icon name="sparkles" :size="15" /> AI 生成</button>
         <button class="fb-btn primary" type="button" @click="goExport"><Icon name="download" :size="15" /> 导出 PDF</button>
         <button class="fb-btn" type="button" :disabled="exportingPkg" @click="exportSelectedPackage">
           <span v-if="exportingPkg" class="spin"></span><Icon v-else name="package" :size="15" /> 导出数据包
@@ -666,6 +672,8 @@ onBeforeUnmount(() => {
 .fb-btn:hover { background: rgba(255, 255, 255, .16); color: #fff; }
 .fb-btn.primary { background: var(--primary); color: #fff; }
 .fb-btn.primary:hover { background: var(--primary-600); }
+.fb-btn.ai-entry { background: rgba(61, 99, 245, .24); color: #C7D7FF; box-shadow: inset 0 0 0 1px rgba(122, 155, 255, .42); }
+.fb-btn.ai-entry:hover { background: rgba(61, 99, 245, .4); color: #fff; }
 .fb-btn.ghost { background: transparent; color: #94A3B8; }
 .fb-btn.ghost:hover { color: #fff; background: rgba(255, 255, 255, .08); }
 .bar-enter-active, .bar-leave-active { transition: opacity .2s, transform .2s; }
