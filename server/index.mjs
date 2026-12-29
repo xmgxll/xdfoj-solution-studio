@@ -13,6 +13,7 @@ import { demoProblems } from './demo-problems.mjs'
 import { createStore } from './store.mjs'
 import { createAiSettings } from './ai-settings.mjs'
 import { createOjJudge } from './oj-judge.mjs'
+import { createOjStatus } from './oj-status.mjs'
 import { createAiBatch } from './ai-batch.mjs'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
@@ -336,6 +337,7 @@ async function callRealProblemList(cfg, { keyword = '', page = 1, limit = 10, di
     pages: Math.max(1, Number(d.pages ?? 1)),
     size: Number(d.size ?? limit),
     records: records.map((r) => ({
+      pid: Number(r.pid ?? r.id) || null,
       problemId: String(r.problemId || r.pid || ''),
       title: asText(r.title || r.name || ''),
       difficulty: mapDifficulty(r.difficulty),
@@ -383,7 +385,7 @@ function normalizeCatalogRows(records) {
     const ojId = String(r.problemId || '').trim().toUpperCase()
     if (!ojId || seen.has(ojId)) continue
     seen.add(ojId)
-    out.push({ ojId, title: r.title || '', difficulty: r.difficulty || '', tags: r.tags || [], ac: r.ac ?? null, submitCount: r.submitCount ?? null })
+    out.push({ ojId, pid: Number(r.pid) || null, title: r.title || '', difficulty: r.difficulty || '', tags: r.tags || [], ac: r.ac ?? null, submitCount: r.submitCount ?? null })
   }
   return out
 }
@@ -620,6 +622,23 @@ const ojJudge = createOjJudge({
   }
 })
 const aiBatch = createAiBatch({ dataDir: DATA_DIR, settings: aiSettings, judge: ojJudge, store })
+const ojStatus = createOjStatus({
+  dataDir: DATA_DIR,
+  store,
+  ojRequest: async (pathname, opts = {}, timeoutMs = 12000) => {
+    const cfg = await readConfig()
+    const sess = await readOjSession()
+    if (!sess?.token) throw Object.assign(new Error('请先登录新东方 OJ 教师账号'), { code: 'OJ_AUTH' })
+    try {
+      return await ojApi(cfg, sess.token, pathname, opts, timeoutMs)
+    } catch (err) {
+      if (/fetch failed|ECONNREFUSED|ENOTFOUND|ETIMEDOUT|socket/i.test(String(err?.message || ''))) {
+        throw new Error('无法连接新东方 OJ，请检查网络后重试')
+      }
+      throw err
+    }
+  }
+})
 
 /* -------- 读取本机 Edge / Chrome 中已登录的新东方 OJ 教师会话 -------- */
 
@@ -1061,6 +1080,16 @@ async function handleApi(req, res, url) {
     return handleTrainingProxy(req, res, url, pathname)
   }
 
+  if (pathname === '/api/oj/problem-status' && req.method === 'GET') {
+    try {
+      const data = await ojStatus.getProblemStatus({ refresh: url.searchParams.get('refresh') === '1' })
+      return sendJson(res, 200, data)
+    } catch (err) {
+      const code = err.code === 'OJ_AUTH' ? 401 : 502
+      return sendJson(res, code, { ok: false, code: err.code === 'OJ_AUTH' ? 'NEED_LOGIN' : (err.code || 'OJ_ERROR'), error: err.message || String(err) })
+    }
+  }
+
   /* ---------------- 本地硬盘数据库 /api/db/* ---------------- */
 
   if (pathname === '/api/db/state' && req.method === 'GET') {
@@ -1430,4 +1459,5 @@ const server = http.createServer(async (req, res) => {
 
 server.listen(PORT, HOST, () => {
   console.log(`\n  题解工坊本地服务已启动： http://${HOST}:${PORT}\n  数据与配置目录：${DATA_DIR}\n`)
+  ojStatus.warmSources().catch(() => {})
 })
