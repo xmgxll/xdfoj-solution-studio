@@ -32,6 +32,16 @@ export function fmtDateCN(iso) {
   return `${d.getFullYear()} 年 ${d.getMonth() + 1} 月`
 }
 
+/** 题号列宽：按当前列表最长题号自适应，短题号保持原列宽，长题号完整显示 */
+export function pidColumnWidth(ids, minWidth = 88) {
+  let longest = 0
+  for (const id of ids || []) {
+    const len = String(id || '').trim().length
+    if (len > longest) longest = len
+  }
+  return Math.max(minWidth, Math.ceil(longest * 7.3 + 40)) + 'px'
+}
+
 export function todayStamp() {
   const d = new Date()
   return `${d.getFullYear()}${pad2(d.getMonth() + 1)}${pad2(d.getDate())}`

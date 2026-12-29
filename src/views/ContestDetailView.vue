@@ -9,7 +9,7 @@ import { state, solutionsByProblem, setSelected, toast } from '../lib/store'
 import { importProblemFromOj, fetchProblemStatus } from '../lib/api'
 import { passMetaOf } from '../lib/problemStatus'
 import { exportPackage } from '../lib/package'
-import { downloadBlob, diffBadgeClass } from '../lib/utils'
+import { downloadBlob, diffBadgeClass, pidColumnWidth } from '../lib/utils'
 import {
   ojAuth, loadOjAuth, fetchContest, registerContest, fetchContestProblems, fetchContestRank,
   contestAuthInfo, contestRuleInfo, contestStatusInfo, fmtFullDateTime, fmtDateTime, fmtDuration, initialOf
@@ -144,6 +144,7 @@ const rows = computed(() => {
     }
   })
 })
+const pidColWidth = computed(() => pidColumnWidth(rows.value.map((r) => r.ojId), 112))
 
 const problemCountShown = computed(() => (problemsLoaded.value ? rows.value.length : '—'))
 const selectedRows = computed(() => rows.value.filter((r) => selected.value.includes(r.key)))
@@ -604,7 +605,7 @@ watch(cid, (v, old) => {
                 <colgroup>
                   <col class="tk-col-ck" />
                   <col class="tk-col-index" />
-                  <col class="tk-col-pid ct-col-pid" />
+                  <col class="tk-col-pid ct-col-pid" :style="{ width: pidColWidth }" />
                   <col />
                   <col class="tk-col-status" />
                   <col class="tk-col-diff" />

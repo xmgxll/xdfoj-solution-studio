@@ -5,7 +5,7 @@ import {
   state, solutionsByProblem, toggleSelected, setSelected, clearSelection, isSelected,
   toast, statementEntryOf, statementOf, catalogOf, reloadState, ojUrlOf
 } from '../lib/store'
-import { DIFFICULTIES, DIFF_COLORS, diffBadgeClass, fmtTime, readLS, writeLS, downloadBlob, pad2 } from '../lib/utils'
+import { DIFFICULTIES, DIFF_COLORS, diffBadgeClass, fmtTime, readLS, writeLS, downloadBlob, pad2, pidColumnWidth } from '../lib/utils'
 import { exportPackage } from '../lib/package'
 import { ensureCatalog, syncCatalog, getCatalogStatus, fetchProblemStatus } from '../lib/api'
 import Icon from '../components/Icon.vue'
@@ -255,6 +255,7 @@ const paged = computed(() => {
   const start = (page.value - 1) * pageSize.value
   return filtered.value.slice(start, start + pageSize.value)
 })
+const pidColWidth = computed(() => pidColumnWidth(paged.value.map((p) => p.ojId)))
 watch([view, diff, tag, q, sort, pageSize], () => { page.value = 1 })
 watch(totalPages, (n) => { if (page.value > n) page.value = n })
 
@@ -453,7 +454,7 @@ onBeforeUnmount(() => {
             <table class="tbl">
               <colgroup>
                 <col class="col-ck" />
-                <col class="col-pid" />
+                <col class="col-pid" :style="{ width: pidColWidth }" />
                 <col />
                 <col class="col-status" />
                 <col class="col-diff" />
@@ -725,6 +726,7 @@ onBeforeUnmount(() => {
 /* 网格 */
 .grid-wrap { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 14px; padding: 18px; }
 .prob-card { border: 1px solid var(--line); border-radius: 14px; padding: 14px 15px; background: #fff; cursor: pointer; transition: all .15s; display: flex; flex-direction: column; gap: 9px; }
+.prob-card > .row-between { flex-wrap: wrap; row-gap: 8px; }
 .prob-card:hover { border-color: #C7D4F5; }
 .prob-card.selected { border-color: var(--primary); background: #F6F9FF; }
 .pc-title { font-weight: 800; font-size: 15px; line-height: 1.4; }

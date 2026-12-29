@@ -1254,9 +1254,9 @@ onBeforeUnmount(() => { if (pollTimer) clearInterval(pollTimer) })
   display: inline-flex; align-items: center; gap: 6px; max-width: 100%; height: 30px; padding: 0 6px 0 9px;
   border-radius: 9px; background: #fff; border: 1px solid var(--line); font-size: 12.5px;
 }
-.pick-chip b { color: var(--primary); font-size: 12px; }
-.pick-title { max-width: 160px; color: var(--ink-2); }
-.pick-x { width: 20px; height: 20px; border: 0; border-radius: 6px; background: transparent; color: var(--ink-3); display: inline-flex; align-items: center; justify-content: center; padding: 0; }
+.pick-chip b { color: var(--primary); font-size: 12px; white-space: nowrap; flex: none; }
+.pick-title { max-width: 160px; min-width: 0; color: var(--ink-2); }
+.pick-x { width: 20px; height: 20px; flex: none; border: 0; border-radius: 6px; background: transparent; color: var(--ink-3); display: inline-flex; align-items: center; justify-content: center; padding: 0; }
 .pick-x:hover { background: var(--red-bg); color: var(--red); }
 .empty-line { color: var(--ink-3); font-size: 13px; padding: 10px 4px; }
 .conv-note { margin: 0 0 10px; color: var(--ink-3); font-size: 12.5px; line-height: 1.55; }
