@@ -1158,6 +1158,16 @@ async function handleApi(req, res, url) {
     }
   }
 
+  if (pathname === '/api/ai/settings/models' && req.method === 'POST') {
+    try {
+      const body = await readBody(req)
+      const result = await aiSettings.listModels(body.provider || body)
+      return sendJson(res, 200, { ok: true, models: result.models })
+    } catch (err) {
+      return sendJson(res, 200, { ok: false, error: err.message || String(err) })
+    }
+  }
+
   if (pathname === '/api/ai/tasks' && req.method === 'GET') {
     try {
       return sendJson(res, 200, { ok: true, tasks: await aiBatch.listTasks() })

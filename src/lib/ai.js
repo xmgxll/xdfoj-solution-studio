@@ -34,6 +34,10 @@ export async function testAiProvider(provider) {
     return { ok: false, error: e.message || String(e) }
   }
 }
+export async function listAiProviderModels(provider) {
+  const data = await jsonPost('/api/ai/settings/models', { provider })
+  return data.models || []
+}
 export async function listAiTasks() {
   const data = await aiRequest('/api/ai/tasks')
   return data.tasks || []

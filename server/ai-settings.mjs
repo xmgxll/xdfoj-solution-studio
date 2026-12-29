@@ -103,6 +103,7 @@ function normalizeProvider(p = {}) {
     timeoutSec: Math.min(600, Math.max(10, Number(p.timeoutSec) || 120)),
     baseUrl: str(p.baseUrl),
     model: str(p.model),
+    modelName: str(p.modelName),
     apiKey: str(p.apiKey),
     maxTokens: Math.min(16384, Math.max(512, Number(p.maxTokens) || 6144)),
     command: str(p.command),
@@ -370,6 +371,71 @@ export function createAiSettings({ dataDir, rootDir = process.cwd() }) {
     })
   }
 
+  function listCliModels(p) {
+    if (!p.command) return Promise.reject(new Error(`通道「${p.name}」未填写 CLI 命令`))
+    return new Promise((resolve, reject) => {
+      let child
+      try {
+        const shell = p.shell === true || (process.platform === 'win32' && /\.(cmd|bat)$/i.test(p.command))
+        child = spawn(p.command, ['model', 'list', '--json'], { cwd: p.cwd || rootDir, env: process.env, shell, windowsHide: true })
+      } catch (e) { return reject(e) }
+      let stdout = '', stderr = '', settled = false
+      const finish = (err, val) => {
+        if (settled) return
+        settled = true
+        clearTimeout(timer)
+        if (err) reject(err)
+        else resolve(val)
+      }
+      const timer = setTimeout(() => {
+        try { child.kill() } catch { /* ignore */ }
+        finish(new Error('读取模型列表超时'))
+      }, 30000)
+      child.stdout.on('data', (d) => { stdout += d.toString('utf8'); if (stdout.length > 2 * 1024 * 1024) try { child.kill() } catch {} })
+      child.stderr.on('data', (d) => { stderr += d.toString('utf8'); if (stderr.length > 200000) stderr = stderr.slice(-200000) })
+      child.on('error', (e) => finish(new Error(`CLI 启动失败：${e.message}`)))
+      child.on('close', (code) => {
+        let models = null
+        const lines = stdout.split(/\r?\n/).map((x) => x.trim()).filter(Boolean)
+        for (let i = lines.length - 1; i >= 0; i--) {
+          if (!lines[i].startsWith('{')) continue
+          try {
+            const obj = JSON.parse(lines[i])
+            const arr = obj?.result?.models || obj?.models || (Array.isArray(obj?.result) ? obj.result : null)
+            if (Array.isArray(arr)) { models = arr; break }
+          } catch { /* 跳过日志行 */ }
+        }
+        if (!models) {
+          try {
+            const obj = JSON.parse(stdout.trim())
+            const arr = obj?.result?.models || obj?.models
+            if (Array.isArray(arr)) models = arr
+          } catch { /* ignore */ }
+        }
+        if (!Array.isArray(models)) {
+          const detail = stderr.trim().slice(-200) || (code !== 0 ? `退出码 ${code}` : '没有返回模型数据')
+          return finish(new Error(`读取模型列表失败：${detail}`))
+        }
+        const out = models.map((m) => ({
+          id: str(m?.id),
+          name: str(m?.name) || str(m?.id),
+          isDefault: m?.is_default === true,
+          efforts: Array.isArray(m?.efforts) ? m.efforts.map(String) : [],
+          defaultEffort: str(m?.default_effort)
+        })).filter((m) => m.id)
+        if (!out.length) return finish(new Error('模型列表为空'))
+        finish(null, out)
+      })
+      try { child.stdin.end() } catch { /* ignore */ }
+    })
+  }
+
+  async function listModels(input) {
+    const p = await resolveProvider(input)
+    const models = await listCliModels(p)
+    return { models }
+  }
+
   async function callProvider(provider, messages) {
     if (provider.type === 'cli') return callCliProvider(provider, messages)
     return callApiProvider(provider, messages)
@@ -399,7 +465,7 @@ export function createAiSettings({ dataDir, rootDir = process.cwd() }) {
     return { ok: true, ms: Date.now() - started, sample: String(text).trim().slice(0, 160), provider: publicProvider(p) }
   }
 
-  return { loadRaw, getPublic, saveSettings, resolveProvider, providersFor, callProvider, callWithFallback, testProvider, dataDir }
+  return { loadRaw, getPublic, saveSettings, resolveProvider, providersFor, callProvider, callWithFallback, testProvider, listModels, dataDir }
 }
 
 /* ---------------- JSON 解析、提示词、风格检查 ---------------- */

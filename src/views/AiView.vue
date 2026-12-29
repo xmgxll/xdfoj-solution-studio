@@ -1,11 +1,11 @@
 <script setup>
-import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import Icon from '../components/Icon.vue'
 import Modal from '../components/Modal.vue'
 import { state, reloadState, setSelected, catalogOf, stmtKey, toast } from '../lib/store'
 import { importProblemFromOj, ensureCatalog } from '../lib/api'
 import {
-  getAiSettings, saveAiSettings, testAiProvider, listAiTasks, createAiTask,
+  getAiSettings, saveAiSettings, testAiProvider, listAiProviderModels, listAiTasks, createAiTask,
   aiTaskAction, retryAiItem, adoptAiItem, deleteAiTask
 } from '../lib/ai'
 
@@ -107,6 +107,9 @@ function creditClass(rate) {
 function isWorkbuddyProvider(p) {
   return p?.type === 'cli' && /workbuddy|codebuddy/i.test([p.name, p.command, ...(p.args || [])].join(' '))
 }
+function isDoubaoProvider(p) {
+  return p?.type === 'cli' && /doubao/i.test([p.name, p.command, ...(p.args || [])].join(' '))
+}
 function modelFromArgs(args = []) {
   for (let i = 0; i < args.length; i++) {
     if (args[i] === '--model' && args[i + 1]) return args[i + 1]
@@ -150,7 +153,7 @@ function providerModelId(p) {
 function providerModelName(p) {
   if (isWorkbuddyProvider(p)) return workbuddyModel(p).name
   const id = providerModelId(p)
-  return id || '未填模型'
+  return p.modelName || id || '未填模型'
 }
 function providerRate(p) {
   if (isWorkbuddyProvider(p)) return workbuddyModel(p).rate
@@ -211,17 +214,70 @@ const modalTest = ref({ ok: null, text: '' })
 const modalTesting = ref(false)
 const testResults = reactive({})
 const testingId = ref('')
+const doubaoModels = ref([])
+const doubaoModelsLoading = ref(false)
+const doubaoModelsError = ref('')
+let doubaoModelsKey = ''
+let doubaoLoadTimer = null
 const isWorkbuddyForm = computed(() => providerForm.value.type === 'cli' && /workbuddy|codebuddy/i.test([providerForm.value.name, providerForm.value.command, providerForm.value.argsText].join(' ')))
+const isDoubaoForm = computed(() => providerForm.value.type === 'cli' && /doubao/i.test([providerForm.value.name, providerForm.value.command, providerForm.value.argsText].join(' ')))
 
 function blankProvider() {
   return {
     id: '', name: '', type: 'api', enabled: true, creditRate: 1, creditRateText: '1.00', timeoutSec: 120,
-    baseUrl: '', model: '', apiKey: '', hasApiKey: false, apiKeyHint: '', maxTokens: 6144,
+    baseUrl: '', model: '', modelName: '', apiKey: '', hasApiKey: false, apiKeyHint: '', maxTokens: 6144,
     command: '', argsText: '', promptMode: 'stdin', cwd: '', shell: false
   }
 }
+function doubaoFormKey() {
+  const f = providerForm.value
+  return [f.name, f.command, f.argsText, f.cwd, f.shell].join('\n')
+}
+async function loadDoubaoModels(force = false) {
+  if (!isDoubaoForm.value || doubaoModelsLoading.value) return
+  const key = doubaoFormKey()
+  if (!force && doubaoModelsKey === key && doubaoModels.value.length) return
+  const f = providerForm.value
+  if (doubaoModelsKey !== key) doubaoModels.value = []
+  doubaoModelsLoading.value = true
+  doubaoModelsError.value = ''
+  try {
+    const list = await listAiProviderModels({
+      id: f.id, name: f.name, type: 'cli', command: f.command,
+      args: String(f.argsText || '').split(/\r?\n/).map((x) => x.trim()).filter(Boolean),
+      cwd: f.cwd, shell: f.shell
+    })
+    if (doubaoFormKey() !== key) return
+    doubaoModels.value = list
+    doubaoModelsKey = key
+    let match = list.find((m) => m.id === providerForm.value.model)
+    if (!match) {
+      const byName = list.find((m) => m.name === providerForm.value.model)
+      if (byName) { providerForm.value.model = byName.id; match = byName }
+    }
+    if (match) providerForm.value.modelName = match.name
+  } catch (e) {
+    if (doubaoFormKey() === key) doubaoModelsError.value = e.message || '读取豆包模型失败'
+  } finally {
+    doubaoModelsLoading.value = false
+  }
+}
+function onDoubaoModelChange() {
+  const m = doubaoModels.value.find((x) => x.id === providerForm.value.model)
+  if (m) providerForm.value.modelName = m.name
+}
+watch(isDoubaoForm, (yes) => {
+  clearTimeout(doubaoLoadTimer)
+  if (!yes || !providerModalOpen.value) return
+  doubaoLoadTimer = setTimeout(() => { loadDoubaoModels() }, 400)
+})
+watch(providerModalOpen, (open) => {
+  if (!open) clearTimeout(doubaoLoadTimer)
+})
+
 function openProvider(p = null) {
   modalTest.value = { ok: null, text: '' }
+  doubaoModelsError.value = ''
   if (p) {
     const form = { ...blankProvider(), ...p, argsText: (p.args || []).join('\n'), creditRateText: formatRateText(p.creditRate ?? 1) }
     if (isWorkbuddyProvider(p)) {
@@ -237,6 +293,7 @@ function openProvider(p = null) {
     providerForm.value = blankProvider()
   }
   providerModalOpen.value = true
+  if (isDoubaoForm.value) loadDoubaoModels(true)
 }
 function normalizeRateText() {
   const raw = String(providerForm.value.creditRateText ?? '').trim()
@@ -247,6 +304,7 @@ function normalizeRateText() {
 function providerPayload() {
   const f = providerForm.value
   const isWorkbuddy = isWorkbuddyForm.value
+  const isDoubao = isDoubaoForm.value
   const p = { ...f }
   p.args = String(f.argsText || '').split(/\r?\n/).map((x) => x.trim()).filter(Boolean)
   delete p.argsText
@@ -263,6 +321,10 @@ function providerPayload() {
     const raw = String(f.creditRateText ?? '').trim()
     const r = Number(raw)
     p.creditRate = raw !== '' && Number.isFinite(r) && r >= 0 ? Math.min(999, Math.round(r * 100) / 100) : NaN
+    if (isDoubao) {
+      const m = doubaoModels.value.find((x) => x.id === p.model)
+      p.modelName = m ? m.name : String(f.modelName || '').trim()
+    }
   }
   delete p.costTier
   if (!p.id) p.id = 'prov-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5)
@@ -865,13 +927,18 @@ onBeforeUnmount(() => { if (pollTimer) clearInterval(pollTimer) })
             <option v-for="m in WORKBUDDY_MODELS" :key="m.id" :value="m.id">{{ modelRateText(m.name, m.rate) }}</option>
           </select>
           <div v-else class="model-rate-box">
-            <input v-model="providerForm.model" class="model-name-input mono" type="text" placeholder="模型名" />
+            <select v-if="isDoubaoForm" v-model="providerForm.model" class="model-rate-select" @change="onDoubaoModelChange">
+              <option v-if="providerForm.model && !doubaoModels.some((m) => m.id === providerForm.model)" :value="providerForm.model">{{ providerForm.modelName || providerForm.model }}</option>
+              <option v-for="m in doubaoModels" :key="m.id" :value="m.id">{{ m.name }}</option>
+            </select>
+            <input v-else v-model="providerForm.model" class="model-name-input mono" type="text" placeholder="模型名" />
             <span class="rate-sep">·</span>
             <span class="rate-edit">
               <span class="rate-label">积分 x</span>
               <input v-model="providerForm.creditRateText" class="rate-value mono" type="text" inputmode="decimal" aria-label="积分倍率" @blur="normalizeRateText" />
             </span>
           </div>
+          <div v-if="isDoubaoForm && doubaoModelsError" class="field-tip err-text">{{ doubaoModelsError }}</div>
         </div>
       </div>
       <div class="field">
@@ -1069,6 +1136,11 @@ onBeforeUnmount(() => { if (pollTimer) clearInterval(pollTimer) })
   color: var(--ink); font-size: 13px; font-family: var(--mono);
 }
 .model-name-input { flex: 1; padding: 0; }
+.model-rate-select {
+  flex: 1; min-width: 0; height: 100%; padding: 0 18px 0 0; border: 0; outline: none; cursor: pointer;
+  color: var(--ink); font: inherit; font-size: 13px; appearance: none; text-overflow: ellipsis;
+  background: transparent url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%235C6780' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'><polyline points='6 9 12 15 18 9'/></svg>") no-repeat right 2px center;
+}
 .rate-sep { color: var(--ink-3); flex: none; }
 .rate-edit { display: inline-flex; align-items: center; flex: none; }
 .rate-label { color: var(--ink-3); font-size: 12.5px; white-space: nowrap; }
