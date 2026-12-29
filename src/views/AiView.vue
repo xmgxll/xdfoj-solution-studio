@@ -65,6 +65,77 @@ const settingsError = ref('')
 const activeStyle = computed(() => styles.value.find((s) => s.id === activeStyleId.value) || null)
 const enabledProviders = computed(() => providers.value.filter((p) => p.enabled))
 
+const WORKBUDDY_MODELS = [
+  { id: 'hy4.1-flash', name: 'Hy4.1 flash', rate: 0, note: '默认' },
+  { id: 'glm-5.3-flash', name: 'GLM-5.3-Flash', rate: 0.08, note: '订阅优先' },
+  { id: 'space-bunny', name: 'Space-Bunny', rate: 0.08 },
+  { id: 'minimax-m3.1-flash', name: 'MiniMax-M3.1-Flash', rate: 0.08 },
+  { id: 'kimi-k3.2-flash', name: 'Kimi-K3.2-Flash', rate: 0.10 },
+  { id: 'deepseek-v4.1-flash', name: 'DeepSeek-V4.1-Flash', rate: 0.11 },
+  { id: 'glm-4.6v', name: 'GLM-4.6V', rate: 0.11 },
+  { id: 'mimo-v2.6-pro', name: 'Xiaomi MiMo-V2.6-Pro', rate: 0.13 },
+  { id: 'fast-model', name: '快速', rate: 0.15 },
+  { id: 'deepseek-v4-flash', name: 'DeepSeek-V4-Flash', rate: 0.17 },
+  { id: 'minimax-m2.5', name: 'MiniMax-M2.5', rate: 0.18 },
+  { id: 'glm-4.6', name: 'GLM-4.6', rate: 0.23 },
+  { id: 'hy4std', name: 'Hy4', rate: 0.29 },
+  { id: 'deepseek-v3-2-volc', name: 'DeepSeek-V3.2', rate: 0.29 },
+  { id: 'step-5', name: 'Step-5', rate: 0.33 },
+  { id: 'minimax-m4', name: 'MiniMax-M4', rate: 0.35 },
+  { id: 'kimi-k2.5', name: 'Kimi-K2.5', rate: 0.45 },
+  { id: 'balanced-model', name: '均衡', rate: 0.50 },
+  { id: 'deepseek-v4-pro', name: 'DeepSeek-V4-Pro', rate: 0.51 },
+  { id: 'qwen4-max', name: 'Qwen4-Max', rate: 0.53 },
+  { id: 'kimi-k2-thinking', name: 'Kimi-K2-Thinking', rate: 0.54 },
+  { id: 'glm-5.4', name: 'GLM-5.4', rate: 0.69, note: '订阅优先' },
+  { id: 'glm-5.3', name: 'GLM-5.3', rate: 0.69, note: '订阅优先' },
+  { id: 'minimax-m4-highspeed', name: 'MiniMax-M4-Highspeed', rate: 0.70 },
+  { id: 'kimi-k2.8-preview', name: 'Kimi-K2.8-Preview', rate: 0.77, note: '订阅优先' },
+  { id: 'glm-5.2', name: 'GLM-5.2', rate: 0.79 },
+  { id: 'glm-5.0-turbo', name: 'GLM-5.0-Turbo', rate: 0.95 },
+  { id: 'kimi-k3.1-pro', name: 'Kimi-K3.1-Pro', rate: 0.97, note: '订阅优先' },
+  { id: 'deep-model', name: '极致', rate: 1.00 },
+  { id: 'kimi-k3-1', name: 'Kimi-K3', rate: 1.62 },
+]
+
+function creditText(m) { return `x${Number(m.rate).toFixed(2)}` }
+function creditClass(m) {
+  const r = Number(m.rate) || 0
+  if (r === 0) return 'b-green'
+  return r <= 0.5 ? 'b-blue' : r <= 1 ? 'b-orange' : 'b-red'
+}
+function creditTier(m) {
+  const r = Number(m.rate) || 0
+  if (r === 0) return 'free'
+  return r <= 0.5 ? 'low' : r <= 1 ? 'standard' : 'high'
+}
+function isWorkbuddyProvider(p) {
+  return p?.type === 'cli' && /workbuddy|codebuddy/i.test([p.name, p.command, ...(p.args || [])].join(' '))
+}
+function workbuddyModelId(args = []) {
+  for (let i = 0; i < args.length; i++) {
+    if (args[i] === '--model' && args[i + 1]) return args[i + 1]
+    if (String(args[i]).startsWith('--model=')) return String(args[i]).slice(8)
+  }
+  return ''
+}
+function workbuddyModel(p) {
+  if (!isWorkbuddyProvider(p)) return null
+  const id = p.model || workbuddyModelId(p.args || [])
+  return WORKBUDDY_MODELS.find((m) => m.id === id) || { id: id || 'hy4.1-flash', name: id || 'Hy4.1 flash', rate: 0 }
+}
+function setWorkbuddyModelArgs(args, modelId) {
+  const out = []
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i]
+    if (a === '--model') { i++; continue }
+    if (String(a).startsWith('--model=')) continue
+    out.push(a)
+  }
+  if (modelId) out.push('--model', modelId)
+  return out
+}
+
 function tierLabel(v) { return ({ free: '免费', low: '低价', standard: '标准', high: '高价' })[v] || '低价' }
 function tierClass(v) { return ({ free: 'b-green', low: 'b-blue', standard: 'b-orange', high: 'b-red' })[v] || 'b-gray' }
 function lineList(v) { return (Array.isArray(v) ? v : []).join('\n') }
@@ -122,6 +193,7 @@ const modalTest = ref({ ok: null, text: '' })
 const modalTesting = ref(false)
 const testResults = reactive({})
 const testingId = ref('')
+const isWorkbuddyForm = computed(() => providerForm.value.type === 'cli' && /workbuddy|codebuddy/i.test([providerForm.value.name, providerForm.value.command, providerForm.value.argsText].join(' ')))
 
 function blankProvider() {
   return {
@@ -134,6 +206,7 @@ function openProvider(p = null) {
   modalTest.value = { ok: null, text: '' }
   if (p) {
     providerForm.value = { ...blankProvider(), ...p, argsText: (p.args || []).join('\n') }
+    if (isWorkbuddyProvider(p)) providerForm.value.model = workbuddyModel(p).id
   } else {
     providerForm.value = blankProvider()
   }
@@ -145,6 +218,12 @@ function providerPayload() {
   p.args = String(f.argsText || '').split(/\r?\n/).map((x) => x.trim()).filter(Boolean)
   delete p.argsText
   delete p.apiKeyHint
+  if (p.type === 'cli' && isWorkbuddyForm.value) {
+    const m = WORKBUDDY_MODELS.find((x) => x.id === p.model) || WORKBUDDY_MODELS[0]
+    p.model = m.id
+    p.args = setWorkbuddyModelArgs(p.args, m.id)
+    p.costTier = creditTier(m)
+  }
   if (!p.id) p.id = 'prov-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5)
   return p
 }
@@ -641,7 +720,10 @@ onBeforeUnmount(() => { if (pollTimer) clearInterval(pollTimer) })
               <div class="row wrap prov-name">
                 <b>{{ p.name }}</b>
                 <span class="badge b-blue">{{ p.type === 'cli' ? 'CLI' : 'API' }}</span>
-                <span class="badge" :class="tierClass(p.costTier)">{{ tierLabel(p.costTier) }}</span>
+                <template v-if="workbuddyModel(p)">
+                  <span class="badge" :class="creditClass(workbuddyModel(p))">{{ workbuddyModel(p).name }} · 积分 {{ creditText(workbuddyModel(p)) }}</span>
+                </template>
+                <span v-else class="badge" :class="tierClass(p.costTier)">{{ tierLabel(p.costTier) }}</span>
                 <span v-if="!p.enabled" class="badge b-gray">已停用</span>
               </div>
               <div class="prov-ops">
@@ -735,9 +817,17 @@ onBeforeUnmount(() => { if (pollTimer) clearInterval(pollTimer) })
       <div class="form-grid">
         <div class="field">
           <label>通道名称</label>
-          <input v-model="providerForm.name" class="input" type="text" placeholder="例如 豆包 Lite / WorkBuddy CLI" />
+          <input v-model="providerForm.name" class="input" type="text" placeholder="例如 豆包 CLI / WorkBuddy CLI" />
         </div>
-        <div class="field">
+        <div v-if="isWorkbuddyForm" class="field">
+          <label>模型与积分倍率</label>
+          <select v-model="providerForm.model" class="select">
+            <option v-if="providerForm.model && !WORKBUDDY_MODELS.some((m) => m.id === providerForm.model)" :value="providerForm.model">{{ providerForm.model }} · 自定义</option>
+            <option v-for="m in WORKBUDDY_MODELS" :key="m.id" :value="m.id">{{ m.name }} · 积分 {{ creditText(m) }}{{ m.note ? ' · ' + m.note : '' }}</option>
+          </select>
+          <div class="field-tip">倍率来自本机 WorkBuddy 配置，实际以 WorkBuddy 为准</div>
+        </div>
+        <div v-else class="field">
           <label>费用档位</label>
           <select v-model="providerForm.costTier" class="select">
             <option v-for="t in (costTiers.length ? costTiers : [{ value: 'free', label: '免费' }, { value: 'low', label: '低价' }, { value: 'standard', label: '标准' }, { value: 'high', label: '高价' }])" :key="t.value" :value="t.value">{{ t.label }}</option>
