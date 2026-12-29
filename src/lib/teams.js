@@ -149,6 +149,37 @@ export const registerTraining = (tid, password) => teamGet(`/api/oj/trainings/${
 })
 export const fetchTrainingProblems = (tid) => teamGet(`/api/oj/trainings/${encodeURIComponent(tid)}/problems`)
 
+/* -------- 团队比赛：详情 / 比赛密码验证 / 比赛题目 / 排行榜 -------- */
+export const fetchContest = (cid) => teamGet(`/api/oj/contests/${encodeURIComponent(cid)}`)
+export const registerContest = (cid, password) => teamGet(`/api/oj/contests/${encodeURIComponent(cid)}/register`, {
+  method: 'POST',
+  body: { password: String(password ?? '') }
+})
+export const fetchContestProblems = (cid) => teamGet(`/api/oj/contests/${encodeURIComponent(cid)}/problems`)
+export const fetchContestRank = (cid, page = 1, limit = 50) => teamGet(`/api/oj/contests/${encodeURIComponent(cid)}/rank?page=${page}&limit=${limit}`)
+
+/** 比赛权限中文名（OJ 返回 0 公开 / 1 私有 / 2 保护） */
+export function contestAuthInfo(auth) {
+  const n = Number(auth)
+  if (n === 1) return { label: '私有比赛', cls: 't-private' }
+  if (n === 2) return { label: '保护比赛', cls: 't-protected' }
+  return { label: '公开比赛', cls: 't-public' }
+}
+
+/** 比赛赛制（0 ACM / 1 OI） */
+export function contestRuleInfo(type) {
+  return Number(type) === 0 ? { label: 'ACM 赛制', short: 'ACM' } : { label: 'OI 赛制', short: 'OI' }
+}
+
+/** 按开始/结束时间计算比赛状态（与团队比赛列表保持一致） */
+export function contestStatusInfo(startTime, endTime, now = Date.now()) {
+  const s = parseOjDate(startTime)?.getTime() || 0
+  const e = parseOjDate(endTime)?.getTime() || 0
+  if (s && now < s) return { label: '未开始', cls: 'pending' }
+  if (e && now > e) return { label: '已结束', cls: 'ended' }
+  return { label: '进行中', cls: 'running' }
+}
+
 /** 训练权限中文名（OJ 返回 Public / Protected / Private） */
 export function trainingAuthInfo(auth) {
   const s = String(auth || '').toLowerCase()

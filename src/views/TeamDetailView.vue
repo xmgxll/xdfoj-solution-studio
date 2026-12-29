@@ -7,7 +7,7 @@ import {
   ojAuth, loadOjAuth, fetchTeam, fetchTeamMembers, fetchTeamAnnouncements,
   fetchTeamProblems, fetchTeamTrainings, fetchTeamContests,
   teamType, memberRole, fmtDate, fmtDateTime, fmtFullDateTime, fmtDuration,
-  parseOjDate, plainText, initialOf
+  parseOjDate, contestStatusInfo, plainText, initialOf
 } from '../lib/teams.js'
 
 const route = useRoute()
@@ -56,18 +56,16 @@ function ojContestUrl(c) { return `https://code.xdf.cn/oj/contest/${c.id}/` }
 function openTraining(t) {
   router.push({ name: 'teamTraining', params: { gid: gid.value, tid: t.id } })
 }
+function openContest(c) {
+  router.push({ name: 'teamContest', params: { gid: gid.value, cid: c.id } })
+}
 function ojProblemUrl(p) {
   const pid = p.problemId || p.pid || p.id
   return `https://code.xdf.cn/oj/group/${gid.value}/problem/${encodeURIComponent(pid)}`
 }
 
 function contestStatus(c) {
-  const now = Date.now()
-  const s = parseOjDate(c.startTime)?.getTime() || 0
-  const e = parseOjDate(c.endTime)?.getTime() || 0
-  if (s && now < s) return { label: '未开始', cls: 'pending' }
-  if (e && now > e) return { label: '已结束', cls: 'ended' }
-  return { label: '进行中', cls: 'running' }
+  return contestStatusInfo(c.startTime, c.endTime)
 }
 
 function totalPages(key) {
@@ -410,7 +408,16 @@ watch(() => route.query.tab, (v) => {
             <p>还没有举办比赛</p>
           </div>
           <div v-else class="td-contests" :class="{ dim: tabLoading[activeTab] }">
-            <article v-for="c in lists.contests" :key="c.id" class="td-contest">
+            <article
+              v-for="c in lists.contests"
+              :key="c.id"
+              class="td-contest clickable"
+              role="link"
+              tabindex="0"
+              :title="'进入团队比赛：' + (c.title || '未命名比赛')"
+              @click="openContest(c)"
+              @keydown.enter.prevent="openContest(c)"
+            >
               <div class="td-contest-main">
                 <div class="td-contest-title-row">
                   <span class="td-cstatus" :class="contestStatus(c).cls">{{ contestStatus(c).label }}</span>
@@ -423,7 +430,12 @@ watch(() => route.query.tab, (v) => {
                   <span v-if="c.nickname || c.author"><Icon name="user" :size="13" /> {{ c.nickname || c.author }}</span>
                 </div>
               </div>
-              <a class="td-ext-btn" :href="ojContestUrl(c)" target="_blank" rel="noopener">查看比赛 <Icon name="arrow-right" :size="14" /></a>
+              <div class="td-contest-actions">
+                <button class="td-ext-btn" type="button" @click.stop="openContest(c)">进入比赛 <Icon name="arrow-right" :size="14" /></button>
+                <a class="td-oj-mini" :href="ojContestUrl(c)" target="_blank" rel="noopener" title="在新东方 OJ 打开比赛" aria-label="在新东方 OJ 打开比赛" @click.stop>
+                  <Icon name="external" :size="14" />
+                </a>
+              </div>
             </article>
           </div>
         </template>
@@ -585,8 +597,8 @@ watch(() => route.query.tab, (v) => {
 .td-trainings, .td-contests { display: flex; flex-direction: column; gap: 10px; }
 .td-training, .td-contest { display: flex; align-items: center; gap: 16px; padding: 14px 16px; border: 1px solid var(--line); border-radius: 14px; background: #fff; transition: border-color .15s, background .15s; }
 .td-training:hover, .td-contest:hover { border-color: #C7D4F5; background: #FBFCFE; }
-.td-training.clickable { cursor: pointer; }
-.td-training.clickable:focus-visible { outline: 2px solid #2f6bff; outline-offset: 2px; }
+.td-training.clickable, .td-contest.clickable { cursor: pointer; }
+.td-training.clickable:focus-visible, .td-contest.clickable:focus-visible { outline: 2px solid #2f6bff; outline-offset: 2px; }
 .td-training-main, .td-contest-main { flex: 1; min-width: 0; }
 .td-training-title-row, .td-contest-title-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 4px; }
 .td-training h3, .td-contest h3 { margin: 0; font-size: 14.5px; font-weight: 800; color: #1c2b45; line-height: 1.45; }
@@ -596,6 +608,9 @@ watch(() => route.query.tab, (v) => {
 .td-training-meta span { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
 .td-ext-btn { display: inline-flex; align-items: center; gap: 4px; flex-shrink: 0; font-size: 12.5px; font-weight: 700; color: #2f6bff; text-decoration: none; padding: 7px 12px; border-radius: 9px; background: #eef4ff; white-space: nowrap; border: none; cursor: pointer; font-family: inherit; }
 .td-ext-btn:hover { background: #e2edff; }
+.td-contest-actions { display: inline-flex; align-items: center; gap: 6px; flex-shrink: 0; }
+.td-oj-mini { width: 32px; height: 32px; border-radius: 9px; display: inline-flex; align-items: center; justify-content: center; color: #7c8aa0; background: #f4f6fa; text-decoration: none; transition: background .15s, color .15s; }
+.td-oj-mini:hover { background: #e9eef7; color: #2f6bff; }
 .td-cstatus { font-size: 11.5px; font-weight: 700; padding: 2px 8px; border-radius: 6px; white-space: nowrap; }
 .td-cstatus.ended { background: #f0f3f8; color: #7c8aa0; }
 .td-cstatus.running { background: #e8f8ef; color: #148a4f; }
@@ -613,6 +628,7 @@ watch(() => route.query.tab, (v) => {
   .td-members { grid-template-columns: 1fr; }
   .td-training, .td-contest { flex-direction: column; align-items: stretch; }
   .td-ext-btn { align-self: flex-start; }
+  .td-contest-actions { align-self: flex-start; }
   .td-tab { flex: 0 0 auto; }
   .td-m-date { display: none; }
 }

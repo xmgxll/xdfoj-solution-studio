@@ -112,7 +112,7 @@ function applyTrainingTitleFromRoute() {
   const q = route.query || {}
   const raw = Array.isArray(q.title) ? q.title[0] : q.title
   const title = String(raw || '').trim()
-  if (q.from !== 'training' || !title) return
+  if (!['training', 'contest'].includes(q.from) || !title) return
   titleFromTraining.value = true
   layout.lectureTitle = title
   layout.headerText = title

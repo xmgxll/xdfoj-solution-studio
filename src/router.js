@@ -8,6 +8,7 @@ const PrintView = () => import('./views/PrintView.vue')
 const TeamsView = () => import('./views/TeamsView.vue')
 const TeamDetailView = () => import('./views/TeamDetailView.vue')
 const TrainingDetailView = () => import('./views/TrainingDetailView.vue')
+const ContestDetailView = () => import('./views/ContestDetailView.vue')
 const AiView = () => import('./views/AiView.vue')
 
 const routes = [
@@ -17,6 +18,7 @@ const routes = [
   { path: '/teams', name: 'teams', component: TeamsView, meta: { title: '团队' } },
   { path: '/teams/:gid', name: 'teamDetail', component: TeamDetailView, meta: { title: '团队详情' } },
   { path: '/teams/:gid/trainings/:tid', name: 'teamTraining', component: TrainingDetailView, meta: { title: '团队训练' } },
+  { path: '/teams/:gid/contests/:cid', name: 'teamContest', component: ContestDetailView, meta: { title: '团队比赛' } },
   { path: '/export', name: 'export', component: ExportView, meta: { title: '导出中心' } },
   { path: '/ai', name: 'ai', component: AiView, meta: { title: 'AI 生成' } },
   { path: '/data', redirect: (to) => ({ path: '/settings', query: { ...to.query, tab: to.query.tab || 'data' } }) },

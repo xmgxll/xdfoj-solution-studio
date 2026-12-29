@@ -1134,6 +1134,161 @@ async function handleTrainingProxy(req, res, url, pathname) {
   }
 }
 
+/* -------- 团队比赛：详情、比赛密码验证（报名）、题目与排行榜 -------- */
+
+function normalizeContestDetail(d, cid) {
+  return {
+    id: Number(d?.id) || cid,
+    title: d?.title || '',
+    description: d?.description || '',
+    author: d?.author || '',
+    username: d?.username || '',
+    nickname: d?.nickname || '',
+    type: Number(d?.type) || 0,
+    status: Number(d?.status) || 0,
+    auth: Number(d?.auth) || 0,
+    source: Number(d?.source) || 0,
+    startTime: d?.startTime || '',
+    endTime: d?.endTime || '',
+    duration: Number(d?.duration) || 0,
+    count: d?.count == null ? null : (Number(d.count) || 0),
+    sealRank: !!d?.sealRank,
+    sealRankTime: d?.sealRankTime || '',
+    openRank: !!d?.openRank,
+    openPrint: !!d?.openPrint,
+    rankShowName: d?.rankShowName || 'nickname',
+    oiRankScoreType: d?.oiRankScoreType || '',
+    gid: Number(d?.gid) || 0,
+    gmtCreate: d?.gmtCreate || '',
+    gmtModified: d?.gmtModified || ''
+  }
+}
+
+function isContestLockedError(err) {
+  if (!err) return false
+  if (err.code === 'OJ_FORBIDDEN') return true
+  return /权限|无权|密码|未报名|未参加|未解锁|access|private|forbidden/i.test(String(err.message || ''))
+}
+
+/** 团队比赛代理：GET 详情 / GET 题目 / GET 排行榜 / POST register（提交比赛密码） */
+async function handleContestProxy(req, res, url, pathname) {
+  const session = await readOjSession()
+  if (!session?.token) return sendJson(res, 401, { ok: false, code: 'NEED_LOGIN', error: '请先使用新东方 OJ 教师登录' })
+  const exp = jwtExpMs(session.token)
+  if (exp && exp < Date.now()) return sendJson(res, 401, { ok: false, code: 'NEED_LOGIN', error: '新东方 OJ 教师登录已过期，请重新登录' })
+  const cfg = await readConfig()
+  const m = pathname.match(/^\/api\/oj\/contests\/(\d+)(?:\/(register|problems|rank))?$/)
+  if (!m) return sendJson(res, 404, { ok: false, error: '接口不存在' })
+  const cid = Number(m[1])
+  const action = m[2] || ''
+  try {
+    if (!action && req.method === 'GET') {
+      const [detail, access, rankSummary] = await Promise.all([
+        ojApi(cfg, session.token, '/get-contest-info', { params: { cid } }),
+        ojApi(cfg, session.token, '/get-contest-access', { params: { cid } }).catch(() => null),
+        ojApi(cfg, session.token, '/get-contest-rank', { method: 'POST', body: { cid, currentPage: 1, limit: 1 } }).catch(() => null)
+      ])
+      if (!detail || typeof detail !== 'object') return sendJson(res, 404, { ok: false, error: '比赛不存在或无权查看' })
+      const contest = normalizeContestDetail(detail, cid)
+      const participantCount = Number(contest.count ?? rankSummary?.total ?? 0) || 0
+      return sendJson(res, 200, {
+        ok: true,
+        contest: { ...contest, participantCount },
+        access: access && typeof access === 'object' ? access.access === true : false
+      })
+    }
+    if (action === 'register' && req.method === 'POST') {
+      const body = await readBody(req)
+      const password = String(body.password ?? '')
+      if (!password.trim()) return sendJson(res, 400, { ok: false, code: 'CONTEST_PASSWORD', error: '请输入比赛密码' })
+      try {
+        await ojApi(cfg, session.token, '/register-contest', { method: 'POST', body: { cid, password } })
+      } catch (err) {
+        if (err.code === 'OJ_AUTH') throw err
+        return sendJson(res, 400, { ok: false, code: 'CONTEST_PASSWORD', error: err.message || '比赛密码验证失败' })
+      }
+      return sendJson(res, 200, { ok: true, access: true })
+    }
+    if (action === 'problems' && req.method === 'GET') {
+      const detail = await ojApi(cfg, session.token, '/get-contest-info', { params: { cid } })
+      if (!detail || typeof detail !== 'object') return sendJson(res, 404, { ok: false, error: '比赛不存在或无权查看' })
+      let data
+      try {
+        data = await ojApi(cfg, session.token, '/get-contest-problem', { params: { cid } })
+      } catch (err) {
+        if (err.code === 'OJ_AUTH') throw err
+        if (isContestLockedError(err)) {
+          return sendJson(res, 403, { ok: false, code: 'CONTEST_LOCKED', error: '该比赛需要输入比赛密码后查看题目' })
+        }
+        throw err
+      }
+      const rawList = Array.isArray(data) ? data
+        : (Array.isArray(data?.records) ? data.records : (Array.isArray(data?.data) ? data.data : []))
+      const cat = store.getCatalog()
+      const catItems = Array.isArray(cat?.items) ? cat.items : []
+      const byPid = new Map(catItems.map((it) => [Number(it.pid), it]).filter(([pid]) => pid))
+      let fallbackByPid = new Map()
+      if (rawList.some((x) => !byPid.has(Number(x.pid ?? x.id)))) {
+        try {
+          const extra = await ojApi(cfg, session.token, '/group/get-contest-problem-list', { params: { currentPage: 1, limit: 200, cid } })
+          const recs = extra?.problemList?.records || []
+          fallbackByPid = new Map(recs.map((r) => [Number(r.id), r]).filter(([pid]) => pid))
+        } catch { /* 无法补全时退回 OJ 原始标题 */ }
+      }
+      const records = rawList.map((x, i) => {
+        const pid = Number(x.pid ?? x.id ?? 0)
+        const catItem = byPid.get(pid) || null
+        const extra = fallbackByPid.get(pid) || null
+        const ojId = String(catItem?.ojId || extra?.problemId || x.problemId || '').trim()
+        return {
+          order: i + 1,
+          displayId: String(x.displayId || x.label || ('T' + (i + 1))).trim(),
+          pid,
+          ojId,
+          problemId: ojId,
+          title: catItem?.title || extra?.title || x.displayTitle || x.title || '',
+          difficulty: catItem?.difficulty || mapDifficulty(extra?.difficulty ?? x.difficulty),
+          tags: Array.isArray(catItem?.tags) ? catItem.tags : [],
+          ac: Number(x.ac) || 0,
+          total: Number(x.total) || 0
+        }
+      }).filter((p) => p.ojId || p.displayId)
+      return sendJson(res, 200, { ok: true, total: records.length, contest: normalizeContestDetail(detail, cid), records })
+    }
+    if (action === 'rank' && req.method === 'GET') {
+      const page = Math.max(1, Number(url.searchParams.get('page') || 1) || 1)
+      const limit = Math.min(100, Math.max(1, Number(url.searchParams.get('limit') || 50) || 50))
+      const data = await ojApi(cfg, session.token, '/get-contest-rank', {
+        method: 'POST',
+        body: { cid, currentPage: page, limit }
+      })
+      const rawRecords = Array.isArray(data?.records) ? data.records : []
+      const records = rawRecords.map((x) => ({
+        rank: Number(x.rank) || 0,
+        awardName: x.awardName || '',
+        awardColor: x.awardColor || '',
+        awardBackground: x.awardBackground || '',
+        uid: x.uid || '',
+        username: x.username || '',
+        nickname: x.nickname || '',
+        realname: x.realname || '',
+        school: x.school || '',
+        avatar: x.avatar || '',
+        totalScore: Number(x.totalScore) || 0,
+        totalTime: Number(x.totalTime) || 0,
+        scores: x.submissionInfo && typeof x.submissionInfo === 'object' ? x.submissionInfo : {},
+        times: x.timeInfo && typeof x.timeInfo === 'object' ? x.timeInfo : {}
+      }))
+      return sendJson(res, 200, { ok: true, total: Number(data?.total) || 0, page, limit, records })
+    }
+    return sendJson(res, 405, { ok: false, error: '不支持的请求方法' })
+  } catch (err) {
+    if (err.code === 'OJ_AUTH') return sendJson(res, 401, { ok: false, code: 'NEED_LOGIN', error: err.message || '教师登录已过期，请重新登录' })
+    if (isContestLockedError(err)) return sendJson(res, 403, { ok: false, code: 'CONTEST_LOCKED', error: err.message || '该比赛需要输入比赛密码后查看' })
+    return sendJson(res, 502, { ok: false, code: err.code || 'OJ_ERROR', error: err.message || String(err) })
+  }
+}
+
 /* ---------------- API routes ---------------- */
 
 async function handleApi(req, res, url) {
@@ -1194,6 +1349,10 @@ async function handleApi(req, res, url) {
 
   if (pathname === '/api/oj/trainings' || pathname.startsWith('/api/oj/trainings/')) {
     return handleTrainingProxy(req, res, url, pathname)
+  }
+
+  if (pathname === '/api/oj/contests' || pathname.startsWith('/api/oj/contests/')) {
+    return handleContestProxy(req, res, url, pathname)
   }
 
   if (pathname === '/api/oj/problem-status' && req.method === 'GET') {
