@@ -2,6 +2,7 @@
 import fsp from 'node:fs/promises'
 import path from 'node:path'
 import { spawn } from 'node:child_process'
+import { doubaoModelRate, isDoubaoCli } from './doubao-rates.mjs'
 
 const LEGACY_TIER_RATES = { free: 0, low: 0.5, standard: 1, high: 2 }
 
@@ -94,20 +95,28 @@ function normalizeArgs(v) {
 }
 function normalizeProvider(p = {}) {
   const type = p.type === 'cli' ? 'cli' : 'api'
+  const args = normalizeArgs(p.args)
+  const model = str(p.model)
+  const modelName = str(p.modelName)
+  let creditRate = normalizeCreditRate(p.creditRate, p.costTier)
+  if (isDoubaoCli({ type, name: p.name, command: p.command, args })) {
+    const actual = doubaoModelRate(modelName, model)
+    if (actual !== null) creditRate = actual
+  }
   return {
     id: str(p.id) || uid('prov'),
     name: str(p.name) || (type === 'cli' ? 'CLI 通道' : 'API 通道'),
     type,
     enabled: p.enabled !== false,
-    creditRate: normalizeCreditRate(p.creditRate, p.costTier),
+    creditRate,
     timeoutSec: Math.min(600, Math.max(10, Number(p.timeoutSec) || 120)),
     baseUrl: str(p.baseUrl),
-    model: str(p.model),
-    modelName: str(p.modelName),
+    model,
+    modelName,
     apiKey: str(p.apiKey),
     maxTokens: Math.min(16384, Math.max(512, Number(p.maxTokens) || 6144)),
     command: str(p.command),
-    args: normalizeArgs(p.args),
+    args,
     promptMode: p.promptMode === 'arg' ? 'arg' : 'stdin',
     cwd: str(p.cwd),
     shell: p.shell === true
@@ -421,7 +430,8 @@ export function createAiSettings({ dataDir, rootDir = process.cwd() }) {
           name: str(m?.name) || str(m?.id),
           isDefault: m?.is_default === true,
           efforts: Array.isArray(m?.efforts) ? m.efforts.map(String) : [],
-          defaultEffort: str(m?.default_effort)
+          defaultEffort: str(m?.default_effort),
+          rate: doubaoModelRate(str(m?.name), str(m?.id))
         })).filter((m) => m.id)
         if (!out.length) return finish(new Error('模型列表为空'))
         finish(null, out)
