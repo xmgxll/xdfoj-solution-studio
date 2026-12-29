@@ -491,6 +491,17 @@ watch(tid, (v, old) => {
           <template v-else>
             <div class="tk-table-wrap">
               <table class="tk-table">
+                <colgroup>
+                  <col class="tk-col-ck" />
+                  <col class="tk-col-index" />
+                  <col class="tk-col-pid" />
+                  <col />
+                  <col class="tk-col-status" />
+                  <col class="tk-col-diff" />
+                  <col class="tk-col-tags" />
+                  <col class="tk-col-sol" />
+                  <col class="tk-col-act" />
+                </colgroup>
                 <thead>
                   <tr>
                     <th class="tk-col-ck">
@@ -499,14 +510,14 @@ watch(tid, (v, old) => {
                         <span v-else-if="someSelected" class="tk-ck-dash"></span>
                       </button>
                     </th>
-                    <th class="tk-col-index">序号</th>
-                    <th class="tk-col-pid">题号</th>
+                    <th>序号</th>
+                    <th>题号</th>
                     <th>题目</th>
-                    <th class="tk-col-status">状态</th>
-                    <th class="tk-col-diff">难度</th>
-                    <th class="tk-col-tags">标签</th>
-                    <th class="tk-col-sol">题解</th>
-                    <th class="tk-col-act">操作</th>
+                    <th>状态</th>
+                    <th>难度</th>
+                    <th>知识点</th>
+                    <th>题解状态</th>
+                    <th>操作</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -517,32 +528,33 @@ watch(tid, (v, old) => {
                       </button>
                     </td>
                     <td class="tk-order">{{ r.index }}</td>
-                    <td><span class="td-pid">{{ r.problemId }}</span></td>
-                    <td><div class="tk-ptitle">{{ r.title || '未命名题目' }}</div></td>
-                    <td class="tk-col-status"><PassPill :meta="passMetaForRow(r)" /></td>
+                    <td><span class="oj-chip">{{ r.problemId }}</span></td>
+                    <td>
+                      <a class="tk-ptitle" href="#" :title="r.title || '未命名题目'" @click.prevent="openEdit(r)">{{ r.title || '未命名题目' }}</a>
+                    </td>
+                    <td><PassPill :meta="passMetaForRow(r)" /></td>
                     <td>
                       <span v-if="r.difficulty" class="badge" :class="diffBadgeClass(r.difficulty)">{{ r.difficulty }}</span>
-                      <span v-else class="td-dash">—</span>
+                      <span v-else class="muted">—</span>
                     </td>
                     <td>
-                      <span v-if="r.tags && r.tags.length" class="td-tags" :title="r.tags.join('、')">
-                        <span v-for="tag in r.tags.slice(0, 3)" :key="tag" class="td-tag">{{ tag }}</span>
-                        <span v-if="r.tags.length > 3" class="td-tag">+{{ r.tags.length - 3 }}</span>
-                      </span>
-                      <span v-else class="td-dash">—</span>
+                      <div v-if="r.tags && r.tags.length" class="cell-tags" :title="r.tags.join('、')">
+                        <span v-for="tag in r.tags.slice(0, 2)" :key="tag" class="cell-tag">{{ tag }}</span>
+                        <span v-if="r.tags.length > 2" class="cell-tag">+{{ r.tags.length - 2 }}</span>
+                      </div>
+                      <span v-else class="muted">—</span>
                     </td>
                     <td>
-                      <span class="tk-sol-tag" :class="r.solutionCount ? 'has' : 'none'">
-                        <template v-if="r.solutionCount">已写 {{ r.solutionCount }} 个解法</template>
-                        <template v-else>未写</template>
+                      <span class="sol-tag" :class="r.solutionCount ? 'has' : 'none'">
+                        {{ r.solutionCount ? '已写 ' + r.solutionCount + ' 个解法' : '未写' }}
                       </span>
                     </td>
-                    <td class="tk-col-act">
-                      <div class="tk-row-actions">
-                        <button class="tk-link-btn" type="button" :disabled="writingId === r.ojId" @click="openEdit(r)">
+                    <td>
+                      <div class="row-actions">
+                        <button class="row-link-btn" type="button" :disabled="writingId === r.ojId" @click="openEdit(r)">
                           {{ writingId === r.ojId ? '打开中…' : (r.solutionCount ? '编辑题解' : '写题解') }}
                         </button>
-                        <a class="td-ext" :href="ojProblemUrl(r)" target="_blank" rel="noopener" title="在新东方 OJ 打开题目">OJ <Icon name="external" :size="12" /></a>
+                        <a class="row-oj-link" :href="ojProblemUrl(r)" target="_blank" rel="noopener" title="在新东方 OJ 打开题目">OJ <Icon name="external" :size="12" /></a>
                       </div>
                     </td>
                   </tr>
@@ -760,36 +772,29 @@ watch(tid, (v, old) => {
 .td-empty-block p { margin: 0; font-size: 13px; color: #8793a6; }
 
 .tk-table-wrap { overflow-x: auto; border: 1px solid #edf1f7; border-radius: 13px; }
-.tk-table { width: 100%; border-collapse: collapse; min-width: 980px; }
-.tk-table th { text-align: left; padding: 10px 12px; font-size: 12px; font-weight: 700; color: #7c8aa0; border-bottom: 1px solid #e9eef6; background: #f8fafd; white-space: nowrap; }
-.tk-table td { padding: 11px 12px; border-bottom: 1px solid #f0f3f8; font-size: 13px; vertical-align: middle; }
+.tk-table { width: 100%; border-collapse: collapse; table-layout: fixed; min-width: 1000px; }
+.tk-table th { text-align: left; padding: 11px 10px; font-size: 12px; font-weight: 700; color: #7c8aa0; letter-spacing: .2px; border-bottom: 1px solid #e9eef6; background: #f8fafd; white-space: nowrap; }
+.tk-table td { padding: 11px 10px; border-bottom: 1px solid #f0f3f8; font-size: 13px; vertical-align: middle; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tk-table th:first-child, .tk-table td:first-child { padding-left: 18px; }
+.tk-table th:last-child, .tk-table td:last-child { padding-right: 18px; overflow: visible; }
 .tk-table tbody tr:last-child td { border-bottom: none; }
 .tk-table tbody tr:hover td { background: #fafcff; }
 .tk-table tbody tr.sel td { background: #f3f7ff; }
 .tk-table tbody tr.sel:hover td { background: #edf3ff; }
-.tk-col-ck { width: 46px; text-align: center !important; }
+.tk-col-ck { width: 50px; }
 .tk-col-index { width: 56px; }
-.tk-col-pid { width: 140px; }
-.tk-col-status { width: 96px; }
-.tk-col-diff { width: 104px; }
-.tk-col-tags { width: 230px; }
-.tk-col-sol { width: 128px; }
-.tk-col-act { width: 150px; }
-.tk-order { color: #93a0b4; font-variant-numeric: tabular-nums; }
-.tk-ptitle { font-weight: 600; color: #22304a; line-height: 1.5; }
-.tk-sol-tag { display: inline-flex; align-items: center; padding: 3px 8px; border-radius: 7px; font-size: 11.5px; font-weight: 700; white-space: nowrap; }
-.tk-sol-tag.has { background: #e8f8ef; color: #148a4f; }
-.tk-sol-tag.none { background: #f1f4fa; color: #8c99ac; }
-.tk-row-actions { display: inline-flex; align-items: center; gap: 11px; white-space: nowrap; }
+.tk-col-pid { width: 96px; }
+.tk-col-status { width: 92px; }
+.tk-col-diff { width: 90px; }
+.tk-col-tags { width: 220px; }
+.tk-col-sol { width: 112px; }
+.tk-col-act { width: 126px; }
+.tk-order { color: #5c6e8a; font-size: 12.5px; font-variant-numeric: tabular-nums; }
+.tk-ptitle { display: block; font-weight: 700; font-size: 13.5px; color: var(--ink); line-height: 1.5; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-decoration: none; }
+.tk-ptitle:hover { color: var(--primary); }
 .tk-link-btn { border: none; background: none; padding: 0; color: #2f6bff; font-size: 12.5px; font-weight: 700; cursor: pointer; }
 .tk-link-btn:hover { text-decoration: underline; }
 .tk-link-btn:disabled { opacity: .55; cursor: default; text-decoration: none; }
-.td-ext { display: inline-flex; align-items: center; gap: 2px; color: #5c6e8a; font-size: 12.5px; font-weight: 600; text-decoration: none; white-space: nowrap; }
-.td-ext:hover { color: #2f6bff; }
-.td-pid { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 12.5px; font-weight: 700; color: #2f5bc2; background: #edf3ff; border-radius: 6px; padding: 2px 7px; white-space: nowrap; }
-.td-tags { display: inline-flex; gap: 5px; flex-wrap: wrap; }
-.td-tag { font-size: 11.5px; color: #5c6e8a; background: #f1f4fa; border-radius: 5px; padding: 1px 6px; white-space: nowrap; }
-.td-dash { color: #b6c0cf; }
 
 .tk-ck { width: 19px; height: 19px; border-radius: 6px; border: 1.5px solid #c7d3e5; background: #fff; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; padding: 0; color: #fff; vertical-align: middle; transition: all .12s; }
 .tk-ck:hover { border-color: #2f6bff; }

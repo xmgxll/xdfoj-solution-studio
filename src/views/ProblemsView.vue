@@ -3,7 +3,7 @@ import { ref, reactive, computed, watch, onMounted, onBeforeUnmount } from 'vue'
 import { useRouter } from 'vue-router'
 import {
   state, solutionsByProblem, toggleSelected, setSelected, clearSelection, isSelected,
-  toast, statementEntryOf, statementOf, catalogOf, reloadState
+  toast, statementEntryOf, statementOf, catalogOf, reloadState, ojUrlOf
 } from '../lib/store'
 import { DIFFICULTIES, DIFF_COLORS, diffBadgeClass, fmtTime, readLS, writeLS, downloadBlob, pad2 } from '../lib/utils'
 import { exportPackage } from '../lib/package'
@@ -135,10 +135,6 @@ function diffOf(p) {
 }
 function tagsOf(p) {
   return metaOf(p).tags
-}
-function subOf(p) {
-  const s = statementOf(p)
-  return s?.timeLimit ? `${s.timeLimit} / ${s.memoryLimit || '—'}` : ''
 }
 
 /* ---------- 题目状态：做题状态 + 题解状态 ---------- */
@@ -450,19 +446,32 @@ onBeforeUnmount(() => {
           <!-- 列表视图 -->
           <div v-if="filtered.length && mode === 'list'" class="table-wrap">
             <table class="tbl">
+              <colgroup>
+                <col class="col-ck" />
+                <col class="col-pid" />
+                <col />
+                <col class="col-status" />
+                <col class="col-diff" />
+                <col class="col-tags" />
+                <col class="col-time" />
+                <col class="col-sol" />
+                <col class="col-act" />
+              </colgroup>
               <thead>
                 <tr>
-                  <th style="width: 42px">
+                  <th>
                     <button class="ck" :class="{ on: allChecked, partial: someChecked }" type="button" aria-label="全选当前页" title="全选当前页" @click="toggleAll">
                       <Icon v-if="allChecked" name="check" /><Icon v-else-if="someChecked" name="minus" />
                     </button>
                   </th>
+                  <th>题号</th>
                   <th>题目</th>
-                  <th class="st-head">状态</th>
-                  <th style="width: 96px">难度</th>
-                  <th style="width: 210px">知识点</th>
-                  <th style="width: 112px">更新时间</th>
-                  <th style="width: 104px">操作</th>
+                  <th>状态</th>
+                  <th>难度</th>
+                  <th>知识点</th>
+                  <th>更新时间</th>
+                  <th>题解状态</th>
+                  <th>操作</th>
                 </tr>
               </thead>
               <tbody>
@@ -473,41 +482,39 @@ onBeforeUnmount(() => {
                     </button>
                   </td>
                   <td>
-                    <div class="prob-cell">
-                      <span v-if="p.ojId" class="oj-chip">{{ p.ojId }}</span>
-                      <div class="prob-text">
-                        <a class="prob-title" :class="{ failed: titleOf(p) === '题面获取失败' }" href="#" :title="titleOf(p)" @click.prevent.stop="openEdit(p)">{{ titleOf(p) }}</a>
-                        <div v-if="subOf(p)" class="prob-sub ellipsis">{{ subOf(p) }}</div>
-                      </div>
-                    </div>
+                    <span v-if="p.ojId" class="oj-chip">{{ p.ojId }}</span>
+                    <span v-else class="muted">—</span>
                   </td>
                   <td>
-                    <div class="st-col-wrap">
-                      <div class="st-line">
-                        <PassPill :meta="passMeta(p)" />
-                      </div>
-                      <div class="sol-line" :class="hasSolOf(p) ? 'done' : 'todo'">
-                        <Icon name="edit" :size="11" />
-                        {{ hasSolOf(p) ? '已写题解' : '未写题解' }}
-                      </div>
-                    </div>
+                    <a class="prob-title" :class="{ failed: titleOf(p) === '题面获取失败' }" href="#" :title="titleOf(p)" @click.prevent.stop="openEdit(p)">{{ titleOf(p) }}</a>
+                  </td>
+                  <td>
+                    <PassPill :meta="passMeta(p)" />
                   </td>
                   <td>
                     <span v-if="diffOf(p)" class="badge" :class="diffBadgeClass(diffOf(p))">{{ diffOf(p) }}</span>
                     <span v-else class="muted">—</span>
                   </td>
                   <td>
-                    <div class="tag-cell">
-                      <span v-for="t in tagsOf(p).slice(0, 2)" :key="t" class="chip static">{{ t }}</span>
-                      <span v-if="tagsOf(p).length > 2" class="chip static more-tag">+{{ tagsOf(p).length - 2 }}</span>
+                    <div class="cell-tags">
+                      <span v-for="t in tagsOf(p).slice(0, 2)" :key="t" class="cell-tag">{{ t }}</span>
+                      <span v-if="tagsOf(p).length > 2" class="cell-tag">+{{ tagsOf(p).length - 2 }}</span>
                       <span v-if="!tagsOf(p).length" class="muted">—</span>
                     </div>
                   </td>
                   <td class="time-cell">{{ p.updatedAt ? fmtTime(p.updatedAt) : '—' }}</td>
+                  <td>
+                    <span class="sol-tag" :class="hasSolOf(p) ? 'has' : 'none'">
+                      {{ hasSolOf(p) ? '已写 ' + ((solutionsByProblem.get(p.id) || []).length) + ' 个解法' : '未写' }}
+                    </span>
+                  </td>
                   <td @click.stop>
-                    <button class="btn btn-sm action-btn" type="button" @click="openEdit(p)">
-                      {{ (solutionsByProblem.get(p.id) || []).length ? '编辑题解' : '写题解' }}
-                    </button>
+                    <div class="row-actions">
+                      <button class="row-link-btn" type="button" @click="openEdit(p)">
+                        {{ hasSolOf(p) ? '编辑题解' : '写题解' }}
+                      </button>
+                      <a v-if="p.ojId" class="row-oj-link" :href="ojUrlOf(p)" target="_blank" rel="noopener" title="在新东方 OJ 打开题目">OJ <Icon name="external" :size="12" /></a>
+                    </div>
                   </td>
                 </tr>
               </tbody>
@@ -653,15 +660,30 @@ onBeforeUnmount(() => {
 .sort-select { width: 124px; height: 34px; font-size: 13px; }
 .view-seg button { padding: 0 9px; height: 28px; }
 .table-wrap { overflow-x: auto; border-radius: 0; }
-.table-card .tbl th:first-child, .table-card .tbl td:first-child { padding-left: 18px; }
-.table-card .tbl th:last-child, .table-card .tbl td:last-child { padding-right: 18px; }
-.table-card .tbl td { padding-top: 10px; padding-bottom: 10px; }
+.table-wrap .tbl { width: 100%; min-width: 1060px; table-layout: fixed; }
+.table-wrap .tbl th {
+  text-align: left; padding: 11px 10px; font-size: 12px; font-weight: 700; color: #7C8AA0;
+  letter-spacing: .2px; background: #F8FAFD; border-bottom: 1px solid #E9EEF6; white-space: nowrap;
+}
+.table-wrap .tbl td {
+  padding: 11px 10px; border-bottom: 1px solid #F0F3F8; font-size: 13px; vertical-align: middle;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.table-wrap .tbl th:first-child, .table-wrap .tbl td:first-child { padding-left: 18px; }
+.table-wrap .tbl th:last-child, .table-wrap .tbl td:last-child { padding-right: 18px; overflow: visible; }
+.table-wrap .tbl tbody tr:last-child td { border-bottom: none; }
+.col-ck { width: 50px; }
+.col-pid { width: 88px; }
+.col-status { width: 92px; }
+.col-diff { width: 90px; }
+.col-tags { width: 220px; }
+.col-time { width: 108px; }
+.col-sol { width: 112px; }
+.col-act { width: 126px; }
 .tbl td { cursor: default; }
 .tbl tbody tr { cursor: pointer; }
 
-/* 状态列：做题状态 + 题解状态 */
-.st-head { width: 128px; }
-.st-col-wrap { white-space: nowrap; }
+/* 状态列：做题状态 + 题解状态（网格卡片沿用） */
 .st-line { display: flex; align-items: center; gap: 6px; flex-wrap: nowrap; min-height: 24px; }
 .sol-line { display: flex; align-items: center; gap: 5px; margin-top: 4px; height: 17px; font-size: 11.5px; line-height: 1; }
 .sol-line.done { color: #3D63F5; font-weight: 600; }
@@ -671,16 +693,13 @@ onBeforeUnmount(() => {
 .pc-status .st-line { flex-wrap: wrap; }
 .pc-status .sol-line { margin-top: 0; }
 
-.prob-cell { display: flex; align-items: center; gap: 10px; min-width: 210px; }
-.prob-text { min-width: 0; }
-.prob-title { font-weight: 700; font-size: 14px; color: var(--ink); display: block; line-height: 1.35; }
+.prob-title {
+  font-weight: 700; font-size: 13.5px; color: var(--ink); display: block; line-height: 1.5;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
 .prob-title:hover { color: var(--primary); }
 .prob-title.failed { color: #B42318; }
-.prob-sub { font-size: 12px; color: var(--ink-3); margin-top: 2px; max-width: 280px; }
-.tag-cell { display: flex; gap: 5px; flex-wrap: nowrap; overflow: hidden; }
-.tag-cell .chip { height: 23px; padding: 0 8px; font-size: 11.5px; }
-.more-tag { color: var(--ink-3); }
-.time-cell { font-size: 12.5px; color: var(--ink-2); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.time-cell { font-size: 12.5px; color: #5C6E8A; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .action-btn { height: 31px; padding: 0 12px; white-space: nowrap; gap: 4px; background: #fff; border: 1px solid var(--line); color: var(--ink); font-weight: 600; }
 .action-btn:hover { border-color: #C7D4F5; color: var(--primary); background: #F7F9FF; }
 
