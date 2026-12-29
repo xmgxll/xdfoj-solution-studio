@@ -84,7 +84,7 @@ async function reloadSettings(silent = false) {
   try {
     const data = await getAiSettings()
     applySettings(data)
-    if (!silent) toast('已重新载入已保存的设置')
+    if (!silent) toast('已还原')
   } catch (e) {
     settingsError.value = e.message || '读取 AI 设置失败'
   } finally {
@@ -149,12 +149,12 @@ function providerPayload() {
   return p
 }
 function validateProvider(p) {
-  if (!p.name) return '请填写通道名称'
+  if (!p.name) return '通道名称没填'
   if (p.type === 'api') {
-    if (!p.baseUrl) return '请填写接口地址'
-    if (!p.model) return '请填写模型名'
-    if (!p.apiKey && !p.hasApiKey) return '请填写 API Key'
-  } else if (!p.command) return '请填写 CLI 命令'
+    if (!p.baseUrl) return '接口地址没填'
+    if (!p.model) return '模型名没填'
+    if (!p.apiKey && !p.hasApiKey) return 'API Key 没填'
+  } else if (!p.command) return 'CLI 命令没填'
   return ''
 }
 async function testFormProvider() {
@@ -166,7 +166,7 @@ async function testFormProvider() {
   const r = await testAiProvider(p)
   modalTesting.value = r.ok
   modalTest.value = r.ok
-    ? { ok: true, text: `连接正常，耗时 ${r.ms}ms` }
+    ? { ok: true, text: `连接正常 · ${r.ms}ms` }
     : { ok: false, text: r.error || '连接失败' }
 }
 async function saveProvider() {
@@ -186,7 +186,7 @@ async function testProvider(p) {
   testResults[p.id] = { ok: null, text: '测试中…' }
   const r = await testAiProvider(p)
   testResults[p.id] = r.ok
-    ? { ok: true, text: `连接正常 ${r.ms}ms` }
+    ? { ok: true, text: `连接正常 · ${r.ms}ms` }
     : { ok: false, text: r.error || '连接失败' }
   testingId.value = ''
 }
@@ -199,7 +199,7 @@ function addStyle() {
   copy.name = `${base.name || '风格模板'} 副本`
   styles.value.push(copy)
   activeStyleId.value = copy.id
-  toast('已新建风格模板，修改后点「保存设置」')
+  toast('已新建模板，改完点「保存设置」')
 }
 async function removeStyle() {
   if (styles.value.length <= 1) return
@@ -250,7 +250,7 @@ async function startBatch() {
       autoAdopt: form.autoAdopt
     })
     tasks.value = [task, ...tasks.value.filter((t) => t.id !== task.id)]
-    toast(`任务已创建，共 ${task.items.length} 道题`)
+    toast(`已创建任务 · ${task.items.length} 道题`)
     tab.value = 'batch'
     setTimeout(refreshTasks, 300)
   } catch (e) {
@@ -297,7 +297,7 @@ async function doTaskAction(taskId, action) {
   try {
     const task = await aiTaskAction(taskId, action)
     replaceTask(task)
-    toast(action === 'pause' ? '已请求暂停，当前题完成后停下' : action === 'resume' ? '继续执行' : '已停止后续题目')
+    toast(action === 'pause' ? '当前题完成后暂停' : action === 'resume' ? '继续执行' : '已停止后续题目')
     refreshTasks()
   } catch (e) { toast(e.message || '操作失败', 'error') }
 }
@@ -318,7 +318,7 @@ async function adoptItem(task, item) {
   } catch (e) { toast(e.message || '写入失败', 'error') }
 }
 async function removeTask(task) {
-  if (!window.confirm('删除这条任务记录？已写入题解库的题解不受影响。')) return
+  if (!window.confirm('删除这条任务？已入库的题解不受影响。')) return
   try {
     await deleteAiTask(task.id)
     tasks.value = tasks.value.filter((t) => t.id !== task.id)
@@ -419,7 +419,7 @@ onBeforeUnmount(() => { if (pollTimer) clearInterval(pollTimer) })
     <div class="page-head">
       <div>
         <h1 class="page-title">AI 生成</h1>
-        <div class="page-sub">按风格模板批量生成 C++14 / Python 3 题解，OJ 判题通过后写入题解库</div>
+        <div class="page-sub">批量生成题解，OJ 通过后入库</div>
       </div>
       <div class="ai-tabs">
         <button class="ai-tab" :class="{ active: tab === 'batch' }" type="button" @click="tab = 'batch'">
@@ -438,7 +438,7 @@ onBeforeUnmount(() => { if (pollTimer) clearInterval(pollTimer) })
           <div class="sec-head">
             <div>
               <h2 class="card-title">1. 选择题号</h2>
-              <div class="card-sub">与「题库」勾选同步，也可以直接输入题号</div>
+              <div class="card-sub">同步题库勾选，也可输题号</div>
             </div>
             <router-link to="/problems" class="link sm-link">去题库选题 →</router-link>
           </div>
@@ -450,7 +450,7 @@ onBeforeUnmount(() => { if (pollTimer) clearInterval(pollTimer) })
                 <button class="pick-x" type="button" aria-label="移除" @click="removePicked(p.id)"><Icon name="x" :size="12" /></button>
               </span>
             </div>
-            <div v-else class="empty-line">还没有选题。在「题库」勾选题目，或输入题号加入。</div>
+            <div v-else class="empty-line">还没选题，去题库勾选或输入题号</div>
           </div>
           <div class="add-row">
             <input
@@ -471,12 +471,11 @@ onBeforeUnmount(() => { if (pollTimer) clearInterval(pollTimer) })
           <div class="sec-head">
             <div>
               <h2 class="card-title">2. 生成设置</h2>
-              <div class="card-sub">默认同时生成 C++14 与 Python 3</div>
             </div>
           </div>
           <div class="form-grid">
             <div class="field">
-              <label>代码与注释风格</label>
+              <label>风格模板</label>
               <select v-model="form.styleId" class="select">
                 <option v-for="s in styles" :key="s.id" :value="s.id">{{ s.name }}</option>
               </select>
@@ -484,13 +483,13 @@ onBeforeUnmount(() => { if (pollTimer) clearInterval(pollTimer) })
             <div class="field">
               <label>AI 通道</label>
               <select v-model="form.providerMode" class="select">
-                <option value="auto">自动（优先免费 / 低价）</option>
+                <option value="auto">自动（优先免费/低价）</option>
                 <option v-for="p in enabledProviders" :key="p.id" :value="p.id">{{ p.name }} · {{ tierLabel(p.costTier) }}</option>
               </select>
             </div>
           </div>
           <div class="field prompt-field">
-            <label>补充提示词（可选）</label>
+            <label>补充提示词</label>
             <textarea
               v-model="form.extraPrompt"
               class="textarea prompt-ta"
@@ -498,7 +497,7 @@ onBeforeUnmount(() => { if (pollTimer) clearInterval(pollTimer) })
               maxlength="2000"
               placeholder="例如：用队列模拟，思路讲得适合刚学循环的学生"
             ></textarea>
-            <div class="field-tip">和题目一起发给 AI，可写思路方向、讲法或易错点要求</div>
+            <div class="field-tip">可选，随题目发给 AI</div>
           </div>
           <div class="opt-block">
             <div class="field-label">生成语言</div>
@@ -515,21 +514,21 @@ onBeforeUnmount(() => { if (pollTimer) clearInterval(pollTimer) })
           </div>
           <div class="form-grid">
             <div class="field">
-              <label>每题最多修复次数</label>
+              <label>最多修复次数</label>
               <input v-model.number="form.maxFixAttempts" class="input" type="number" min="0" max="3" />
-              <div class="field-tip">判题未通过时带着错误信息让 AI 修改，0 表示只提交一次</div>
+              <div class="field-tip">未通过时按错误信息修复，0 为只提交一次</div>
             </div>
             <div class="field">
               <label>AC 后入库</label>
               <div class="switch-row">
                 <button class="switch" :class="{ on: form.autoAdopt }" type="button" aria-label="切换自动入库" @click="form.autoAdopt = !form.autoAdopt"></button>
-                <span class="small">{{ form.autoAdopt ? '两语言都 AC 后自动写入题解库' : 'AC 后先停在待入库，手动确认写入' }}</span>
+                <span class="small">{{ form.autoAdopt ? '所选语言全 AC 后自动入库' : 'AC 后停待入库，手动写入' }}</span>
               </div>
             </div>
           </div>
           <div v-if="!enabledProviders.length" class="ai-notice">
-            还没有可用的 AI 通道。
-            <button class="link-btn" type="button" @click="tab = 'settings'">去添加通道 →</button>
+            还没配置 AI 通道。
+            <button class="link-btn" type="button" @click="tab = 'settings'">去添加 →</button>
           </div>
           <button
             class="btn btn-primary btn-lg btn-block start-btn"
@@ -538,7 +537,7 @@ onBeforeUnmount(() => { if (pollTimer) clearInterval(pollTimer) })
             @click="startBatch"
           >
             <Icon name="zap" />
-            {{ creating ? '正在创建任务…' : `开始生成${selectedProblems.length ? ' ' + selectedProblems.length + ' 道题' : ''}` }}
+            {{ creating ? '创建中…' : `开始生成${selectedProblems.length ? ' ' + selectedProblems.length + ' 道题' : ''}` }}
           </button>
         </section>
       </div>
@@ -547,7 +546,7 @@ onBeforeUnmount(() => { if (pollTimer) clearInterval(pollTimer) })
         <div class="row-between tasks-head">
           <div>
             <h2 class="card-title">生成任务</h2>
-            <div class="card-sub">自动刷新状态；关闭页面后任务会在本地服务继续执行</div>
+            <div class="card-sub">任务在本地运行，关了页面也会继续</div>
           </div>
           <button class="btn btn-sm" type="button" @click="refreshTasks(true)">
             <Icon name="refresh" :size="15" /> 刷新
@@ -556,8 +555,8 @@ onBeforeUnmount(() => { if (pollTimer) clearInterval(pollTimer) })
         <div v-if="taskError" class="ai-alert"><Icon name="alert-circle" :size="16" /> {{ taskError }}</div>
         <div v-if="!sortedTasks.length" class="card ai-empty">
           <div class="ai-empty-ic"><Icon name="sparkles" :size="24" /></div>
-          <h3>还没有生成任务</h3>
-          <p>在上面选好题号，点击「开始生成」。</p>
+          <h3>还没有任务</h3>
+          <p>选好题号，点「开始生成」</p>
         </div>
 
         <div v-for="task in sortedTasks" :key="task.id" class="card task-card">
@@ -567,7 +566,7 @@ onBeforeUnmount(() => { if (pollTimer) clearInterval(pollTimer) })
                 <span class="badge" :class="taskBadgeClass(task)">{{ taskStatusLabel(task) }}</span>
                 <b class="task-name">{{ task.items.length }} 道题</b>
                 <span v-if="task.extraPrompt" class="badge b-gray" :title="task.extraPrompt">含提示词</span>
-                <span class="muted small">{{ fmtTime(task.createdAt) }} · {{ task.styleName || '风格模板' }} · {{ task.autoAdopt ? 'AC 自动入库' : 'AC 后手动入库' }}</span>
+                <span class="muted small">{{ fmtTime(task.createdAt) }} · {{ task.styleName || '风格模板' }} · {{ task.autoAdopt ? '自动入库' : '手动入库' }}</span>
               </div>
               <div class="task-stats">
                 已入库 {{ taskCount(task, 'adopted') }}
@@ -625,16 +624,16 @@ onBeforeUnmount(() => { if (pollTimer) clearInterval(pollTimer) })
           <div class="sec-head">
             <div>
               <h2 class="card-title">AI 通道</h2>
-              <div class="card-sub">支持 OpenAI 兼容 API 和本地 CLI；自动模式优先免费 / 低价</div>
+              <div class="card-sub">支持 API 与本地 CLI，自动优先免费/低价</div>
             </div>
             <button class="btn btn-sm btn-primary" type="button" @click="openProvider()"><Icon name="plus" :size="15" /> 添加通道</button>
           </div>
 
-          <div v-if="loadingSettings && !providers.length" class="empty-line">正在读取通道…</div>
+          <div v-if="loadingSettings && !providers.length" class="empty-line">读取中…</div>
           <div v-else-if="!providers.length" class="ai-empty small-empty">
             <div class="ai-empty-ic"><Icon name="cloud" :size="22" /></div>
             <h3>还没有 AI 通道</h3>
-            <p>添加一个 API（豆包 / DeepSeek 等 OpenAI 兼容接口）或本地 CLI 通道后即可生成。</p>
+            <p>添加 API 或本地 CLI 通道后即可生成</p>
           </div>
 
           <div v-for="p in providers" :key="p.id" class="prov-card">
@@ -673,7 +672,7 @@ onBeforeUnmount(() => { if (pollTimer) clearInterval(pollTimer) })
           <div class="sec-head">
             <div>
               <h2 class="card-title">代码与注释风格</h2>
-              <div class="card-sub">规则每行一条，生成时和示例代码一起交给 AI</div>
+              <div class="card-sub">每行一条，随示例代码交给 AI</div>
             </div>
             <button class="btn btn-sm" type="button" @click="addStyle"><Icon name="plus" :size="15" /> 新建模板</button>
           </div>
@@ -721,7 +720,7 @@ onBeforeUnmount(() => { if (pollTimer) clearInterval(pollTimer) })
               <textarea v-model="activeStyle.pythonExample" class="textarea code-ta" rows="6" spellcheck="false" placeholder="可粘贴一段 Python 风格样例，AI 会一并模仿"></textarea>
             </div>
             <div class="style-actions">
-              <button class="btn" type="button" :disabled="savingSettings" @click="reloadSettings()">还原已保存</button>
+              <button class="btn" type="button" :disabled="savingSettings" @click="reloadSettings()">还原</button>
               <button class="btn btn-primary" type="button" :disabled="savingSettings" @click="saveAllSettings">
                 <Icon name="save" :size="15" /> {{ savingSettings ? '保存中…' : '保存设置' }}
               </button>
@@ -757,7 +756,7 @@ onBeforeUnmount(() => { if (pollTimer) clearInterval(pollTimer) })
         <div class="field">
           <label>接口地址</label>
           <input v-model="providerForm.baseUrl" class="input mono" type="text" placeholder="例如 https://ark.cn-beijing.volces.com/api/v3" />
-          <div class="field-tip">填写 OpenAI 兼容的 baseUrl，系统会请求 /chat/completions</div>
+          <div class="field-tip">OpenAI 兼容地址，自动请求 /chat/completions</div>
         </div>
         <div class="form-grid">
           <div class="field">
@@ -782,7 +781,7 @@ onBeforeUnmount(() => { if (pollTimer) clearInterval(pollTimer) })
         </div>
         <div class="field">
           <label>命令参数</label>
-          <textarea v-model="providerForm.argsText" class="textarea mono" rows="4" placeholder="每行一个参数；可用 {prompt} 占位符。留空则把提示词写入标准输入（stdin）"></textarea>
+          <textarea v-model="providerForm.argsText" class="textarea mono" rows="4" placeholder="每行一个参数；可用 {prompt}；留空则从 stdin 传入提示词"></textarea>
         </div>
         <div class="form-grid">
           <div class="field">
@@ -798,7 +797,7 @@ onBeforeUnmount(() => { if (pollTimer) clearInterval(pollTimer) })
           </div>
         </div>
         <label class="check-line">
-          <input v-model="providerForm.shell" type="checkbox" /> 通过系统 shell 执行命令（Windows 的 .cmd/.bat 会自动启用）
+          <input v-model="providerForm.shell" type="checkbox" /> 通过系统 shell 执行（.cmd/.bat 自动启用）
         </label>
       </template>
 
@@ -838,7 +837,7 @@ onBeforeUnmount(() => { if (pollTimer) clearInterval(pollTimer) })
         </div>
         <div v-if="detailItem.error" class="ai-alert"><Icon name="alert-circle" :size="16" /> {{ detailItem.error }}</div>
         <div v-if="detailItem.styleWarnings?.length" class="warning-box">
-          <b>风格检查提示</b>
+          <b>风格提示</b>
           <ul><li v-for="(w, i) in detailItem.styleWarnings" :key="i">{{ w }}</li></ul>
         </div>
         <div v-if="detailTask?.extraPrompt" class="draft-block prompt-view">
@@ -858,7 +857,7 @@ onBeforeUnmount(() => { if (pollTimer) clearInterval(pollTimer) })
               <div v-if="verdictOf(detailItem, lang).errorMessage" class="verif-err">{{ verdictOf(detailItem, lang).errorMessage }}</div>
               <div v-if="verdictOf(detailItem, lang).failedCases?.length" class="verif-line muted">{{ verdictOf(detailItem, lang).failedCases.join('，') }}</div>
             </template>
-            <div v-else class="verif-line muted">尚未判题</div>
+            <div v-else class="verif-line muted">未判题</div>
           </div>
         </div>
 
@@ -883,10 +882,10 @@ onBeforeUnmount(() => { if (pollTimer) clearInterval(pollTimer) })
             <pre class="code-view">{{ c.code }}</pre>
           </div>
         </template>
-        <div v-else class="empty-line">还没有生成出题解草稿。</div>
+        <div v-else class="empty-line">还没有题解草稿</div>
 
         <details v-if="detailLogs.length" class="log-box">
-          <summary>执行日志（{{ detailLogs.length }}）</summary>
+          <summary>日志（{{ detailLogs.length }}）</summary>
           <div v-for="(l, i) in detailLogs" :key="i" class="log-line">
             <span class="muted mono">{{ fmtTime(l.at) }}</span> {{ l.msg }}
           </div>

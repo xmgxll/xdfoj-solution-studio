@@ -340,7 +340,7 @@ export function createAiBatch({ dataDir, settings, judge, store }) {
   async function createTask({ problemIds = [], styleId = '', providerMode = 'auto', languages = ['cpp', 'python'], maxFixAttempts = 2, autoAdopt = true, extraPrompt = '' } = {}) {
     await load()
     const ids = [...new Set((Array.isArray(problemIds) ? problemIds : []).map(String).filter(Boolean))]
-    if (!ids.length) throw Object.assign(new Error('请先选择题号'), { statusCode: 400 })
+    if (!ids.length) throw Object.assign(new Error('先选择题号'), { statusCode: 400 })
     const langs = (Array.isArray(languages) ? languages : []).filter((l) => l === 'cpp' || l === 'python')
     if (!langs.length) throw Object.assign(new Error('至少选择一种语言'), { statusCode: 400 })
     const promptText = String(extraPrompt ?? '').trim().slice(0, 2000)
@@ -483,7 +483,7 @@ export function createAiBatch({ dataDir, settings, judge, store }) {
     const task = tasks[idx]
     task.cancelRequested = true
     if (running.has(id)) {
-      throw Object.assign(new Error('任务正在执行，请先暂停或等待当前题完成'), { statusCode: 400 })
+      throw Object.assign(new Error('任务运行中，先暂停或等当前题结束'), { statusCode: 400 })
     }
     tasks.splice(idx, 1)
     await persist()

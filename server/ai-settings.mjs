@@ -275,7 +275,7 @@ export function createAiSettings({ dataDir, rootDir = process.cwd() }) {
       return [one]
     }
     list = [...list].sort((a, b) => (COST_RANK[a.costTier] ?? 9) - (COST_RANK[b.costTier] ?? 9))
-    if (!list.length) throw new Error('还没有可用的 AI 通道，请先到「通道与风格」添加并启用')
+    if (!list.length) throw new Error('还没有可用的 AI 通道，去「通道与风格」添加并启用')
     return list
   }
 
@@ -484,7 +484,7 @@ function normalizeDraftObject(obj, languages) {
 }
 export function parseDraftText(text, languages) {
   const obj = findJsonObject(text)
-  if (!obj) throw new Error('无法从 AI 输出中解析 JSON，模型可能没有按格式返回')
+  if (!obj) throw new Error('AI 返回的不是题解 JSON，可能没按格式输出')
   return normalizeDraftObject(obj, languages)
 }
 

@@ -34,7 +34,7 @@
 
 - **AI 通道**：支持任意 OpenAI 兼容 API（填写 baseUrl / 模型 / API Key / maxTokens，接口地址可填豆包方舟、DeepSeek 等）和本地 CLI / Agent（命令 + 每行一个参数，默认把提示词写入 stdin；参数里可用 `{prompt}` 占位符，也可切换为最后一个参数传入）。每个通道有费用档位（免费 / 低价 / 标准 / 高价）；选「自动」时按免费 → 低价 → 标准 → 高价排序依次尝试，前面的通道失败会回退到下一个。**API Key 只写入本机 `server/data/ai-config.json`（已被 gitignore），`GET /api/ai/settings` 只返回脱敏提示 `••••尾号`，编辑时留空表示不修改。**
 - **快捷入口**：题库底部悬浮条「AI 生成」、题解编辑页顶部「AI 生成」、团队训练题目工具条「AI 生成」、导出中心「AI 补全题解 N」会把对应题目带入本页（仅带入并勾选，不会自动开始生成）。
-- **补充提示词**：批量生成设置的「补充提示词（可选）」会随题目与题面一起放进发给 AI 的用户提示词，首次生成和判题修复轮都会携带；不填则不追加。内容随任务保存在 `server/data/ai-tasks.json` 的 `extraPrompt`，任务详情弹窗可查看。
+- **补充提示词**：批量生成设置的「补充提示词」会随题目与题面一起放进发给 AI 的用户提示词，首次生成和判题修复轮都会携带；不填则不追加。内容随任务保存在 `server/data/ai-tasks.json` 的 `extraPrompt`，任务详情弹窗可查看。
 - **风格模板**：默认模板 `C++14 课堂题解风格` 内置用户提供的蚂蚁样例代码与规则（紧凑写法、按类型成组声明、中文行尾注释说明变量与关键步骤、独立 `cmp` 函数、严格 C++14），Python 3 使用同一套中文注释规则；模板可在「通道与风格」里编辑、复制、删除，保存到 `server/data/ai-styles.json`。生成后 `checkStyle()` 会提示明显的 C++17 语法、缺少 `bits/stdc++.h` / `using namespace std;`、注释偏少等问题（只提示、不阻断判题）。
 - **OJ 判题**：调用 `/get-problem-detail` 取题面与可用语言，`/get-problem-languages` 取编译命令，优先选 `-std=c++14` 的 C++ 语言（如 `C++ With O2`）和 `Python3`；提交走 `POST /submit-problem-judge`（`pid` 传题号字符串如 `P1005`，`language` 传题面允许的语言名），轮询 `POST /check-submissions-status` 直到终态，再取 `/get-submission-detail` 与 `/get-all-case-result` 汇总错误信息与失败测试点（不把测试点输入数据发给 AI）。只有要求的语言全部 `status === 0`（AC）才判定通过；题型缺少 Python3 等语言时该题直接失败并提示可用语言。
 - **任务与入库**：`server/data/ai-tasks.json` 保存任务、草稿、每轮提交 id / 判题结果 / 风格提示 / 日志；自动入库默认开启，也可关闭后先停在「待入库」，在详情弹窗或列表里手动写入。写入时生成正常题解记录（含多份代码、思路、复杂度、备注），同题已有题解时 `orderIdx` 顺延。服务重启会把运行中的任务转为暂停，未完成当前题回到队列，点「继续」接着跑。
