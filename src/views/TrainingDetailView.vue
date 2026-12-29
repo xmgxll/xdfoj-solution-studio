@@ -3,9 +3,11 @@ import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import Icon from '../components/Icon.vue'
 import Modal from '../components/Modal.vue'
+import PassPill from '../components/PassPill.vue'
 import { renderMarkdown } from '../lib/markdown.js'
 import { state, solutionsByProblem, setSelected, toast } from '../lib/store'
-import { importProblemFromOj } from '../lib/api'
+import { importProblemFromOj, fetchProblemStatus } from '../lib/api'
+import { passMetaOf } from '../lib/problemStatus'
 import { exportPackage } from '../lib/package'
 import { downloadBlob, diffBadgeClass } from '../lib/utils'
 import {
@@ -36,6 +38,39 @@ const gateError = ref('')
 const problems = ref([])
 const selected = ref([])
 const descExpanded = ref(false)
+const passMap = ref({})
+const statusLoaded = ref(false)
+const statusFailed = ref(false)
+let statusSeq = 0
+
+function passMetaForRow(row) {
+  return passMetaOf(passMap.value, row?.ojId, { loaded: statusLoaded.value, failed: statusFailed.value })
+}
+
+async function loadProblemStatus(targetRows) {
+  const seq = ++statusSeq
+  statusLoaded.value = false
+  statusFailed.value = false
+  const ojIds = [...new Set((targetRows || []).map((r) => r.ojId).filter(Boolean))]
+  if (!ojIds.length) {
+    passMap.value = {}
+    statusLoaded.value = true
+    return
+  }
+  const groupId = Number(training.value?.gid || gid.value) || 0
+  try {
+    const data = await fetchProblemStatus({ gid: groupId, ojIds })
+    if (seq !== statusSeq) return
+    passMap.value = { ...(data.statuses || {}) }
+    statusLoaded.value = true
+  } catch (e) {
+    if (seq !== statusSeq) return
+    if (e?.code === 'NEED_LOGIN') return
+    passMap.value = {}
+    statusLoaded.value = true
+    statusFailed.value = true
+  }
+}
 
 const showExport = ref(false)
 const exporting = ref('') // '' | 'pdf' | 'zip'
@@ -107,6 +142,7 @@ async function loadProblems() {
     hasAccess.value = true
     problemsLoaded.value = true
     selected.value = selected.value.filter((k) => problems.value.some((p) => String(p.problemId || '').toUpperCase() === k))
+    loadProblemStatus(rows.value)
   } catch (e) {
     if (e.code === 'NEED_LOGIN') return
     if (e.code === 'TRAINING_LOCKED') {
@@ -128,6 +164,10 @@ async function loadTraining() {
   training.value = null
   problems.value = []
   problemsLoaded.value = false
+  passMap.value = {}
+  statusLoaded.value = false
+  statusFailed.value = false
+  statusSeq++
   hasAccess.value = false
   selected.value = []
   gateError.value = ''
@@ -260,7 +300,11 @@ async function goAi() {
     setSelected(ids)
     showExport.value = false
     toast(`已选 ${ids.length} 道未写题解题目，进入 AI 生成`)
-    router.push({ name: 'ai' })
+    const query = { from: 'training', tid: tid.value }
+    const groupId = Number(training.value?.gid || gid.value) || 0
+    if (groupId) query.gid = String(groupId)
+    if (training.value?.title) query.tname = String(training.value.title)
+    router.push({ name: 'ai', query })
   } catch (e) {
     toast(e.message || '打开 AI 生成失败', 'error')
   } finally {
@@ -458,6 +502,7 @@ watch(tid, (v, old) => {
                     <th class="tk-col-index">序号</th>
                     <th class="tk-col-pid">题号</th>
                     <th>题目</th>
+                    <th class="tk-col-status">状态</th>
                     <th class="tk-col-diff">难度</th>
                     <th class="tk-col-tags">标签</th>
                     <th class="tk-col-sol">题解</th>
@@ -474,6 +519,7 @@ watch(tid, (v, old) => {
                     <td class="tk-order">{{ r.index }}</td>
                     <td><span class="td-pid">{{ r.problemId }}</span></td>
                     <td><div class="tk-ptitle">{{ r.title || '未命名题目' }}</div></td>
+                    <td class="tk-col-status"><PassPill :meta="passMetaForRow(r)" /></td>
                     <td>
                       <span v-if="r.difficulty" class="badge" :class="diffBadgeClass(r.difficulty)">{{ r.difficulty }}</span>
                       <span v-else class="td-dash">—</span>
@@ -714,7 +760,7 @@ watch(tid, (v, old) => {
 .td-empty-block p { margin: 0; font-size: 13px; color: #8793a6; }
 
 .tk-table-wrap { overflow-x: auto; border: 1px solid #edf1f7; border-radius: 13px; }
-.tk-table { width: 100%; border-collapse: collapse; min-width: 920px; }
+.tk-table { width: 100%; border-collapse: collapse; min-width: 980px; }
 .tk-table th { text-align: left; padding: 10px 12px; font-size: 12px; font-weight: 700; color: #7c8aa0; border-bottom: 1px solid #e9eef6; background: #f8fafd; white-space: nowrap; }
 .tk-table td { padding: 11px 12px; border-bottom: 1px solid #f0f3f8; font-size: 13px; vertical-align: middle; }
 .tk-table tbody tr:last-child td { border-bottom: none; }
@@ -724,6 +770,7 @@ watch(tid, (v, old) => {
 .tk-col-ck { width: 46px; text-align: center !important; }
 .tk-col-index { width: 56px; }
 .tk-col-pid { width: 140px; }
+.tk-col-status { width: 96px; }
 .tk-col-diff { width: 104px; }
 .tk-col-tags { width: 230px; }
 .tk-col-sol { width: 128px; }

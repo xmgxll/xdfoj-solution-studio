@@ -153,10 +153,15 @@ export async function getCatalogStatus() {
   return jsonFetch('/api/catalog/status')
 }
 
-/* ---------------- 题目状态（个人做题状态 + 团队/训练/比赛来源） ---------------- */
+/* ---------------- 题目状态（个人做题状态） ---------------- */
 
-export async function fetchProblemStatus({ refresh = false } = {}) {
-  const data = await jsonFetch('/api/oj/problem-status' + (refresh ? '?refresh=1' : ''))
+export async function fetchProblemStatus({ refresh = false, gid = 0, ojIds = null } = {}) {
+  const qs = new URLSearchParams()
+  if (refresh) qs.set('refresh', '1')
+  if (Number(gid) > 0) qs.set('gid', String(Number(gid)))
+  if (Array.isArray(ojIds) && ojIds.length) qs.set('ojIds', ojIds.join(','))
+  const q = qs.toString()
+  const data = await jsonFetch('/api/oj/problem-status' + (q ? '?' + q : ''))
   if (!data?.ok) throw new Error(data?.error || '读取题目状态失败')
   return data
 }

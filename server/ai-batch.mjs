@@ -12,7 +12,7 @@ function str(v) { return String(v ?? '').trim() }
 const POLL_INTERVAL_MS = Number(process.env.OJ_POLL_INTERVAL_MS || 1500)
 const JUDGE_TIMEOUT_MS = Number(process.env.OJ_JUDGE_TIMEOUT_MS || 90000)
 
-export function createAiBatch({ dataDir, settings, judge, store }) {
+export function createAiBatch({ dataDir, settings, judge, store, codeFinder = null }) {
   const tasksFile = path.join(dataDir, 'ai-tasks.json')
   let tasks = []
   const running = new Map()
@@ -84,13 +84,20 @@ export function createAiBatch({ dataDir, settings, judge, store }) {
     return Object.fromEntries(languages.map((l) => [l, verification?.[l]?.accepted ? true : false]))
   }
 
-  async function generateDraftWithRetry(task, problem, style, repair, languages) {
-    let messages = buildMessages({ problem, style, languages, repair, extraPrompt: task.extraPrompt || '' })
+  function ojLangKey(name) {
+    const s = String(name || '').toLowerCase()
+    if (s.includes('c++') || s.includes('cpp') || s.includes('g++')) return 'cpp'
+    if (s.includes('python') || s.includes('pypy')) return 'python'
+    return ''
+  }
+
+  async function generateDraftWithRetry(task, problem, style, repair, languages, { prefillCodes = {}, acceptedCode = null } = {}) {
+    let messages = buildMessages({ problem, style, languages, repair, extraPrompt: task.extraPrompt || '', acceptedCode })
     let lastErr = null
     for (let attempt = 0; attempt < 2; attempt++) {
       const { text, provider } = await settings.callWithFallback(task.providerMode, messages)
       try {
-        const draft = parseDraftText(text, languages)
+        const draft = parseDraftText(text, languages, prefillCodes)
         return { draft, provider, raw: text }
       } catch (e) {
         lastErr = e
@@ -149,6 +156,7 @@ export function createAiBatch({ dataDir, settings, judge, store }) {
     item.attempts = 0
     item.error = ''
     item.status = 'generating'
+    item.acceptedCodeSource = null
     item.updatedAt = ts
     appendLog(item, `开始处理 ${item.ojId}`)
     await persist()
@@ -177,11 +185,72 @@ export function createAiBatch({ dataDir, settings, judge, store }) {
         appendLog(item, `本题 OJ 没有 ${langLabel(l)}，跳过 ${langLabel(l)} 提交`)
       }
 
+      const fixedCodes = {}
+      let acceptedCode = null
+      if (codeFinder?.findAcceptedCode) {
+        try {
+          const found = await codeFinder.findAcceptedCode({
+            ojId: item.ojId,
+            pid: probInfo.problem.id,
+            trainingId: task.trainingId || 0,
+            groupId: task.groupId || 0
+          })
+          if (found?.found && found.code) {
+            const key = ojLangKey(found.language)
+            const matched = key && probInfo.languages[key] && targetLanguages.includes(key) ? key : ''
+            const sourceLabel = found.sourceLabel || (found.source === 'training' ? '团队训练' : '题库')
+            acceptedCode = {
+              source: found.source,
+              sourceLabel,
+              code: found.code,
+              language: found.language || '',
+              submitId: found.submitId || '',
+              submitTime: found.submitTime || '',
+              gid: found.gid || 0,
+              tid: found.tid || null,
+              matchedLang: matched
+            }
+            item.acceptedCodeSource = {
+              source: acceptedCode.source,
+              sourceLabel,
+              submitId: acceptedCode.submitId,
+              language: acceptedCode.language,
+              languageKey: matched,
+              submitTime: acceptedCode.submitTime,
+              gid: acceptedCode.gid || null,
+              tid: acceptedCode.tid || null
+            }
+            appendLog(item, `找到已通过代码：${sourceLabel}${acceptedCode.submitId ? ' · 提交 #' + acceptedCode.submitId : ''}（${acceptedCode.language || '未知语言'}）${matched ? '，复用 ' + langLabel(matched) + ' 代码' : '，作为参考'}`)
+            if (matched) fixedCodes[matched] = found.code
+          }
+        } catch (e) {
+          appendLog(item, '查找已通过代码失败：' + (e?.message || e))
+        }
+      }
+
       const maxRounds = 1 + Math.max(0, Number(task.maxFixAttempts) || 0)
       let draft = null
       let lastProvider = ''
       let verification = { ...skippedVerification }
-      item.verification = { ...skippedVerification }
+      if (acceptedCode?.matchedLang) {
+        const m = acceptedCode.matchedLang
+        verification[m] = {
+          accepted: true,
+          reused: true,
+          verdict: 'AC',
+          verdictLabel: `已通过（${acceptedCode.sourceLabel}）`,
+          detail: `复用${acceptedCode.sourceLabel}提交${acceptedCode.submitId ? ' #' + acceptedCode.submitId : ''}的通过代码`,
+          source: acceptedCode.source,
+          sourceLabel: acceptedCode.sourceLabel,
+          submitId: acceptedCode.submitId,
+          languageName: acceptedCode.language,
+          languageLabel: langLabel(m),
+          time: 0,
+          memory: 0,
+          judgedAt: nowIso()
+        }
+      }
+      item.verification = { ...verification }
       item.styleWarnings = []
 
       for (let round = 0; round < maxRounds; round++) {
@@ -195,10 +264,14 @@ export function createAiBatch({ dataDir, settings, judge, store }) {
           feedback: feedbackText(verification, targetLanguages),
           draft
         }
-        const { draft: generated, provider } = await generateDraftWithRetry(task, probInfo.problem, style, repair, targetLanguages)
+        const { draft: generated, provider } = await generateDraftWithRetry(task, probInfo.problem, style, repair, targetLanguages, {
+          prefillCodes: fixedCodes,
+          acceptedCode
+        })
         lastProvider = `${provider.name}${provider.model ? ' · ' + provider.model : (provider.command ? ' · ' + provider.command : '')}`
-        // 已通过的语言强制保留上一轮代码
+        // 已通过的语言强制使用通过代码或保留上一轮代码
         const nextCodes = generated.codes.map((c) => {
+          if (fixedCodes[c.lang]) return { ...c, code: fixedCodes[c.lang] }
           if (verification?.[c.lang]?.accepted) {
             const prev = (draft?.codes || []).find((x) => x.lang === c.lang)
             if (prev) return { ...c, code: prev.code }
@@ -208,9 +281,10 @@ export function createAiBatch({ dataDir, settings, judge, store }) {
         draft = { ...generated, codes: nextCodes }
         item.draft = draft
         item.providerUsed = lastProvider
-        item.styleWarnings = checkStyle(draft, targetLanguages)
+        const styleLangs = targetLanguages.filter((l) => !fixedCodes[l])
+        item.styleWarnings = checkStyle(draft, styleLangs)
         if (item.styleWarnings.length) appendLog(item, '风格检查提示：' + item.styleWarnings.join('；'))
-        else appendLog(item, `AI 已生成第 ${round + 1} 版题解（${lastProvider}）`)
+        else appendLog(item, `${Object.keys(fixedCodes).length ? 'AI 已补全' : 'AI 已生成'}第 ${round + 1} 版题解（${lastProvider}）`)
         await persist()
 
         let fatalJudge = false
@@ -280,7 +354,7 @@ export function createAiBatch({ dataDir, settings, judge, store }) {
           } else {
             item.status = 'verified'
             item.updatedAt = nowIso()
-            appendLog(item, '两语言 AC，等待手动写入题解库')
+            appendLog(item, '已通过，等待手动写入题解库')
             await persist()
           }
           return
@@ -354,13 +428,16 @@ export function createAiBatch({ dataDir, settings, judge, store }) {
     running.set(taskId, p)
   }
 
-  async function createTask({ problemIds = [], styleId = '', providerMode = 'auto', languages = ['cpp', 'python'], maxFixAttempts = 2, autoAdopt = true, extraPrompt = '' } = {}) {
+  async function createTask({ problemIds = [], styleId = '', providerMode = 'auto', languages = ['cpp', 'python'], maxFixAttempts = 2, autoAdopt = true, extraPrompt = '', trainingId = 0, groupId = 0, trainingTitle = '' } = {}) {
     await load()
     const ids = [...new Set((Array.isArray(problemIds) ? problemIds : []).map(String).filter(Boolean))]
     if (!ids.length) throw Object.assign(new Error('先选择题号'), { statusCode: 400 })
     const langs = (Array.isArray(languages) ? languages : []).filter((l) => l === 'cpp' || l === 'python')
     if (!langs.length) throw Object.assign(new Error('至少选择一种语言'), { statusCode: 400 })
     const promptText = String(extraPrompt ?? '').trim().slice(0, 2000)
+    const trainId = Math.max(0, Number(trainingId) || 0)
+    const grpId = Math.max(0, Number(groupId) || 0)
+    const trainTitle = str(trainingTitle).slice(0, 120)
     const raw = await settings.loadRaw()
     const style = raw.styles.find((s) => s.id === styleId) || raw.styles[0]
     if (!style) throw Object.assign(new Error('没有可用的风格模板'), { statusCode: 400 })
@@ -386,6 +463,7 @@ export function createAiBatch({ dataDir, settings, judge, store }) {
         verification: {},
         error: '',
         adoptedSolutionId: '',
+        acceptedCodeSource: null,
         existingSolutionCount: existing,
         logs: [],
         createdAt: nowIso(),
@@ -404,6 +482,9 @@ export function createAiBatch({ dataDir, settings, judge, store }) {
       maxFixAttempts: Math.min(3, Math.max(0, Number(maxFixAttempts) || 0)),
       autoAdopt: autoAdopt !== false,
       extraPrompt: promptText,
+      trainingId: trainId,
+      groupId: grpId,
+      trainingTitle: trainTitle,
       pauseRequested: false,
       cancelRequested: false,
       items
@@ -469,7 +550,7 @@ export function createAiBatch({ dataDir, settings, judge, store }) {
     if (['generating', 'submitting', 'fixing'].includes(item.status)) throw Object.assign(new Error('该题正在处理中'), { statusCode: 400 })
     Object.assign(item, {
       status: 'queued', attempts: 0, error: '', draft: null, styleWarnings: [],
-      verification: {}, adoptedSolutionId: '', updatedAt: nowIso()
+      verification: {}, adoptedSolutionId: '', acceptedCodeSource: null, updatedAt: nowIso()
     })
     appendLog(item, '手动重试该题')
     task.cancelRequested = false

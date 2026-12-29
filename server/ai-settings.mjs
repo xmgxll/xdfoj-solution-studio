@@ -527,18 +527,27 @@ function codeKey(lang, value) {
   if (k.includes('c') || k.includes('cpp')) return 'cpp'
   return k
 }
-function normalizeDraftObject(obj, languages) {
+function normalizeDraftObject(obj, languages, prefillCodes = {}) {
   if (!obj || typeof obj !== 'object') throw new Error('AI 返回的不是 JSON 对象')
-  const codes = { cpp: '', python: '' }
+  const codes = {
+    cpp: prefillCodes.cpp ? cleanCode(prefillCodes.cpp) : '',
+    python: prefillCodes.python ? cleanCode(prefillCodes.python) : ''
+  }
   if (Array.isArray(obj.codes)) {
     for (const c of obj.codes) {
       const key = codeKey(c?.lang || c?.language, c)
-      if (key === 'cpp' || key === 'python') codes[key] = cleanCode(c?.code || c?.content || '')
+      if (key === 'cpp' || key === 'python') {
+        const parsed = cleanCode(c?.code || c?.content || '')
+        if (parsed) codes[key] = parsed
+      }
     }
   } else if (obj.codes && typeof obj.codes === 'object') {
     for (const [k, v] of Object.entries(obj.codes)) {
       const key = codeKey(k, v)
-      if (key === 'cpp' || key === 'python') codes[key] = cleanCode(typeof v === 'string' ? v : (v?.code || v?.content || ''))
+      if (key === 'cpp' || key === 'python') {
+        const parsed = cleanCode(typeof v === 'string' ? v : (v?.code || v?.content || ''))
+        if (parsed) codes[key] = parsed
+      }
     }
   }
   if (obj.cpp || obj.cppCode || obj.codeCpp) codes.cpp = codes.cpp || cleanCode(obj.cpp || obj.cppCode || obj.codeCpp)
@@ -558,17 +567,18 @@ function normalizeDraftObject(obj, languages) {
     codes: langList.map((l) => ({ lang: l, code: codes[l] }))
   }
 }
-export function parseDraftText(text, languages) {
+export function parseDraftText(text, languages, prefillCodes = {}) {
   const obj = findJsonObject(text)
   if (!obj) throw new Error('AI 返回的不是题解 JSON，可能没按格式输出')
-  return normalizeDraftObject(obj, languages)
+  return normalizeDraftObject(obj, languages, prefillCodes)
 }
 
 function bulletList(list) {
   return (list || []).length ? list.map((x) => `- ${x}`).join('\n') : '- 无特别要求'
 }
-export function buildMessages({ problem, style, languages = ['cpp', 'python'], repair = null, extraPrompt = '' }) {
+export function buildMessages({ problem, style, languages = ['cpp', 'python'], repair = null, extraPrompt = '', acceptedCode = null }) {
   const langNames = languages.map((l) => l === 'cpp' ? 'C++14' : l === 'python' ? 'Python 3' : l).join(' 和 ')
+  const hasAccepted = !!(acceptedCode && String(acceptedCode.code || '').trim())
   const sys = `你是一位信息学竞赛教练，负责为新东方 OJ 编写课堂题解。请根据题目和以下风格标准生成一份完整题解。
 
 【C++14 代码规范】
@@ -591,7 +601,7 @@ ${style.pythonExample ? `\n【Python 3 标准风格示例】\n${style.pythonExam
 必须只输出一个合法 JSON 对象，不要 Markdown 代码围栏，不要任何解释文字。格式如下：
 {"title":"简短题解名称","tags":["算法标签"],"ideaMd":"Markdown 格式的解题思路，分步骤说明","timeComplexity":"O(...)","spaceComplexity":"O(...)","notes":"易错点或老师备注","codes":{"cpp":"完整 C++14 代码","python":"完整 Python 3 代码"}}
 本次需要生成的语言：${langNames}。不需要的语言可以给空字符串，但需要的语言代码必须完整、可直接编译运行并通过题目。
-代码必须严格遵守上面的代码风格与注释规范，C++ 必须使用 C++14 标准。`
+${hasAccepted ? '这道题用户已经通过 OJ，已通过的代码会提供在用户消息里。对应语言必须原样使用已通过代码，不得改写；重点补全题解标题、标签、解题思路、复杂度、易错点备注，并按需生成其他语言的代码。其他新生成的代码必须严格遵守上面的代码风格与注释规范。\n' : '代码必须严格遵守上面的代码风格与注释规范，C++ 必须使用 C++14 标准。'}`
   const samples = (problem.samples || []).slice(0, 5).map((s, i) => `样例 ${i + 1} 输入：\n${s.input}\n样例 ${i + 1} 输出：\n${s.output}`).join('\n\n')
   const extra = str(extraPrompt).slice(0, 2000)
   let user = `【题目】${problem.ojId || ''} ${problem.title || ''}
@@ -614,7 +624,10 @@ ${samples ? '【样例】\n' + samples : ''}
 【提示】
 ${problem.hint || '（无）'}
 
-请生成整道题的题解包，包含解题思路、复杂度、易错点和 ${langNames} 参考代码。${extra ? `
+${hasAccepted ? `【已通过的代码（${acceptedCode.sourceLabel || 'OJ'}${acceptedCode.submitId ? ' 提交 #' + acceptedCode.submitId : ''}，${acceptedCode.language || ''}）】
+${acceptedCode.code}
+
+` : ''}请生成整道题的题解包，包含解题思路、复杂度、易错点和 ${langNames} 参考代码。${hasAccepted ? '已通过语言的代码必须原样保留，不能改写；围绕已通过代码补全其他题解内容。' : ''}${extra ? `
 
 【老师补充提示词】
 ${extra}
@@ -644,7 +657,7 @@ ${prevDraft || '（无）'}
 上一次生成的代码在 XDFOJ 提交后未通过：
 ${failed || '- 未通过'}
 ${repair.feedback ? '错误信息：' + repair.feedback : ''}
-请根据判题反馈修正未通过的代码，已通过的代码必须保持原样，不要改动已通过的语言。仍然只输出完整 JSON，遵守同样的代码和注释风格规范。`
+请根据判题反馈修正未通过的代码，已通过的代码必须保持原样，不要改动已通过的语言。${hasAccepted ? '已通过的代码也必须原样保留。' : ''}仍然只输出完整 JSON，遵守同样的代码和注释风格规范。`
   }
   return [
     { role: 'system', content: sys },

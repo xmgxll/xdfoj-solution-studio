@@ -1,5 +1,6 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { useRoute } from 'vue-router'
 import Icon from '../components/Icon.vue'
 import Modal from '../components/Modal.vue'
 import { state, reloadState, setSelected, catalogOf, stmtKey, toast } from '../lib/store'
@@ -10,6 +11,13 @@ import {
 } from '../lib/ai'
 
 const tab = ref('batch')
+const route = useRoute()
+const trainingContext = computed(() => {
+  const tid = Number(route.query.tid) || 0
+  const gid = Number(route.query.gid) || 0
+  if (!tid && !gid) return null
+  return { tid, gid, title: String(route.query.tname || '').trim() }
+})
 
 /* ---------------- 选题 ---------------- */
 const addOjId = ref('')
@@ -487,7 +495,10 @@ async function startBatch() {
       extraPrompt: form.extraPrompt.trim(),
       languages: [...form.languages],
       maxFixAttempts: Number(form.maxFixAttempts) || 0,
-      autoAdopt: form.autoAdopt
+      autoAdopt: form.autoAdopt,
+      trainingId: trainingContext.value?.tid || 0,
+      groupId: trainingContext.value?.gid || 0,
+      trainingTitle: trainingContext.value?.title || ''
     })
     tasks.value = [task, ...tasks.value.filter((t) => t.id !== task.id)]
     toast(`已创建任务 · ${task.items.length} 道题`)
@@ -694,6 +705,11 @@ onBeforeUnmount(() => { if (pollTimer) clearInterval(pollTimer) })
             </div>
             <div v-else class="empty-line">还没选题，去题库勾选或输入题号</div>
           </div>
+          <div v-if="trainingContext" class="train-ctx">
+            <Icon name="book-open" :size="13" />
+            <span>团队训练<template v-if="trainingContext.title">：{{ trainingContext.title }}</template></span>
+            <span class="muted">优先复用通过代码</span>
+          </div>
           <div class="add-row">
             <input
               v-model="addOjId"
@@ -807,6 +823,7 @@ onBeforeUnmount(() => { if (pollTimer) clearInterval(pollTimer) })
               <div class="row wrap task-meta-row">
                 <span class="badge" :class="taskBadgeClass(task)">{{ taskStatusLabel(task) }}</span>
                 <b class="task-name">{{ task.items.length }} 道题</b>
+                <span v-if="task.trainingTitle" class="badge b-gray" :title="task.trainingTitle">训练 · {{ task.trainingTitle }}</span>
                 <span v-if="task.extraPrompt" class="badge b-gray" :title="task.extraPrompt">含提示词</span>
                 <span class="muted small">{{ fmtTime(task.createdAt) }} · {{ task.styleName || '风格模板' }} · {{ task.autoAdopt ? '自动入库' : '手动入库' }}</span>
               </div>
@@ -838,6 +855,7 @@ onBeforeUnmount(() => { if (pollTimer) clearInterval(pollTimer) })
                 <span class="item-title ellipsis">{{ item.title || problemTitle(item.problemId) || '未获取标题' }}</span>
               </div>
               <div class="item-verdicts">
+                <span v-if="item.acceptedCodeSource" class="badge b-green">复用{{ item.acceptedCodeSource.sourceLabel }}通过代码</span>
                 <span v-for="lang in task.languages" :key="lang" class="verdict-pill" :class="verdictClass(item, lang)">
                   {{ lang === 'cpp' ? 'C++' : 'Python' }} {{ verdictShort(item, lang) }}
                 </span>
@@ -1093,6 +1111,9 @@ onBeforeUnmount(() => { if (pollTimer) clearInterval(pollTimer) })
         <div class="detail-meta">
           <span class="badge" :class="itemBadgeClass(detailItem)">{{ itemStatusLabel(detailItem) }}</span>
           <span v-if="detailItem.providerUsed" class="muted small">{{ detailItem.providerUsed }}</span>
+          <span v-if="detailItem.acceptedCodeSource" class="badge b-green">
+            已通过代码 · {{ detailItem.acceptedCodeSource.sourceLabel }}<template v-if="detailItem.acceptedCodeSource.submitId"> #{{ detailItem.acceptedCodeSource.submitId }}</template>
+          </span>
           <span class="muted small">尝试 {{ detailItem.attempts || 0 }} 次</span>
           <span v-if="detailItem.adoptedSolutionId" class="badge b-green">已写入题解库</span>
         </div>
@@ -1114,7 +1135,7 @@ onBeforeUnmount(() => { if (pollTimer) clearInterval(pollTimer) })
             </div>
             <template v-if="verdictOf(detailItem, lang)">
               <div class="verif-line">{{ verdictOf(detailItem, lang).verdictLabel || '' }}<template v-if="verdictOf(detailItem, lang).submitId"> · 提交 #{{ verdictOf(detailItem, lang).submitId }}</template></div>
-              <div v-if="verdictOf(detailItem, lang).accepted && !verdictOf(detailItem, lang).skipped" class="verif-line muted">{{ verdictOf(detailItem, lang).time }}ms · {{ verdictOf(detailItem, lang).memory }}KB</div>
+              <div v-if="verdictOf(detailItem, lang).accepted && !verdictOf(detailItem, lang).skipped && !verdictOf(detailItem, lang).reused" class="verif-line muted">{{ verdictOf(detailItem, lang).time }}ms · {{ verdictOf(detailItem, lang).memory }}KB</div>
               <div v-if="verdictOf(detailItem, lang).errorMessage" class="verif-err">{{ verdictOf(detailItem, lang).errorMessage }}</div>
               <div v-if="verdictOf(detailItem, lang).failedCases?.length" class="verif-line muted">{{ verdictOf(detailItem, lang).failedCases.join('，') }}</div>
             </template>
@@ -1179,6 +1200,8 @@ onBeforeUnmount(() => { if (pollTimer) clearInterval(pollTimer) })
 .sec-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 14px; }
 .sm-link { font-size: 12.5px; white-space: nowrap; }
 .picked-box { min-height: 78px; border: 1px solid var(--line); border-radius: 12px; background: #FAFBFD; padding: 10px; margin-bottom: 10px; }
+.train-ctx { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-bottom: 10px; padding: 7px 10px; border-radius: 9px; background: #F3F7FF; color: #2F5BC2; font-size: 12.5px; font-weight: 600; }
+.train-ctx .muted { font-weight: 500; }
 .picked-list { display: flex; flex-wrap: wrap; gap: 7px; max-height: 152px; overflow: auto; }
 .pick-chip {
   display: inline-flex; align-items: center; gap: 6px; max-width: 100%; height: 30px; padding: 0 6px 0 9px;

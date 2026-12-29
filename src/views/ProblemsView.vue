@@ -3,12 +3,14 @@ import { ref, reactive, computed, watch, onMounted, onBeforeUnmount } from 'vue'
 import { useRouter } from 'vue-router'
 import {
   state, solutionsByProblem, toggleSelected, setSelected, clearSelection, isSelected,
-  toast, statementEntryOf, statementOf, catalogOf, reloadState, stmtKey
+  toast, statementEntryOf, statementOf, catalogOf, reloadState
 } from '../lib/store'
 import { DIFFICULTIES, DIFF_COLORS, diffBadgeClass, fmtTime, readLS, writeLS, downloadBlob, pad2 } from '../lib/utils'
 import { exportPackage } from '../lib/package'
 import { ensureCatalog, syncCatalog, getCatalogStatus, fetchProblemStatus } from '../lib/api'
 import Icon from '../components/Icon.vue'
+import PassPill from '../components/PassPill.vue'
+import { passMetaOf } from '../lib/problemStatus'
 
 const router = useRouter()
 
@@ -139,76 +141,26 @@ function subOf(p) {
   return s?.timeLimit ? `${s.timeLimit} / ${s.memoryLimit || '—'}` : ''
 }
 
-/* ---------- 题目状态：做题状态 + 题解状态 + 团队 / 训练 / 比赛来源 ---------- */
+/* ---------- 题目状态：做题状态 + 题解状态 ---------- */
 
 const passMap = reactive({})
-const sourceMap = reactive({})
 const statusLoaded = ref(false)
 const statusFailed = ref(false)
-const sourcesRefreshing = ref(false)
-let statusPollTimer = null
-let statusPollCount = 0
 
-const PASS_META = {
-  ac: { key: 'ac', label: '已通过', icon: 'check' },
-  fail: { key: 'fail', label: '未通过', icon: 'x' },
-  judging: { key: 'judging', label: '判题中', icon: 'clock' },
-  todo: { key: 'todo', label: '未做', icon: '' },
-  loading: { key: 'loading', label: '读取中', icon: '' },
-  unknown: { key: 'unknown', label: '—', icon: '' }
-}
-function passMetaOf(p) {
-  const key = stmtKey(p?.ojId)
-  if (!key) return PASS_META.unknown
-  if (!statusLoaded.value) return PASS_META.loading
-  if (statusFailed.value && !passMap[key]) return PASS_META.unknown
-  return PASS_META[passMap[key]] || PASS_META.todo
-}
-
-const SOURCE_META = {
-  team: { key: 'team', label: '团队', cls: 'team', icon: 'users' },
-  train: { key: 'train', label: '训练', cls: 'train', icon: 'book-open' },
-  'contest-live': { key: 'contest-live', label: '比赛 · 进行中', cls: 'contest-live', icon: 'flag' },
-  'contest-upcoming': { key: 'contest-upcoming', label: '比赛 · 未开始', cls: 'contest-upcoming', icon: 'flag' },
-  'contest-end': { key: 'contest-end', label: '比赛 · 已结束', cls: 'contest-end', icon: 'flag' }
-}
-function sourceTagsOf(p) {
-  const key = stmtKey(p?.ojId)
-  const arr = key ? (sourceMap[key] || []) : []
-  const out = []
-  for (const s of arr) {
-    if (s.type === 'team') out.push(SOURCE_META.team)
-    else if (s.type === 'train') out.push(SOURCE_META.train)
-    else if (s.type === 'contest') {
-      if (s.state === 'live') out.push(SOURCE_META['contest-live'])
-      else if (s.state === 'upcoming') out.push(SOURCE_META['contest-upcoming'])
-      else out.push(SOURCE_META['contest-end'])
-    }
-  }
-  return out
+function passMeta(p) {
+  return passMetaOf(passMap, p?.ojId, { loaded: statusLoaded.value, failed: statusFailed.value })
 }
 function hasSolOf(p) {
   return (solutionsByProblem.value.get(p.id) || []).length > 0
 }
 
-async function loadProblemStatus({ refresh = false, silent = false } = {}) {
-  if (!silent) statusFailed.value = false
+async function loadProblemStatus({ refresh = false } = {}) {
+  statusFailed.value = false
   try {
     const data = await fetchProblemStatus({ refresh })
     for (const k of Object.keys(passMap)) delete passMap[k]
-    for (const k of Object.keys(sourceMap)) delete sourceMap[k]
     for (const [k, v] of Object.entries(data.statuses || {})) passMap[k] = v
-    for (const [k, v] of Object.entries(data.sources || {})) sourceMap[k] = v
     statusLoaded.value = true
-    statusFailed.value = false
-    sourcesRefreshing.value = !!data.sourcesRefreshing
-    clearTimeout(statusPollTimer)
-    if (sourcesRefreshing.value && statusPollCount < 24) {
-      statusPollCount++
-      statusPollTimer = setTimeout(() => loadProblemStatus({ silent: true }), 5000)
-    } else if (!sourcesRefreshing.value) {
-      statusPollCount = 0
-    }
   } catch (e) {
     if (e?.code === 'NEED_LOGIN') return
     statusLoaded.value = true
@@ -359,7 +311,6 @@ async function exportSelectedPackage() {
 
 onBeforeUnmount(() => {
   clearTimeout(pollTimer)
-  clearTimeout(statusPollTimer)
 })
 </script>
 
@@ -533,16 +484,7 @@ onBeforeUnmount(() => {
                   <td>
                     <div class="st-col-wrap">
                       <div class="st-line">
-                        <span class="st-pill" :class="passMetaOf(p).key">
-                          <span v-if="passMetaOf(p).icon || passMetaOf(p).key === 'todo'" class="st-ic">
-                            <span v-if="passMetaOf(p).key === 'todo'" class="st-dot"></span>
-                            <Icon v-else :name="passMetaOf(p).icon" :size="passMetaOf(p).key === 'judging' ? 11 : 10" />
-                          </span>
-                          {{ passMetaOf(p).label }}
-                        </span>
-                        <span v-for="s in sourceTagsOf(p)" :key="s.key" class="src-chip" :class="s.cls">
-                          <Icon :name="s.icon" :size="11" />{{ s.label }}
-                        </span>
+                        <PassPill :meta="passMeta(p)" />
                       </div>
                       <div class="sol-line" :class="hasSolOf(p) ? 'done' : 'todo'">
                         <Icon name="edit" :size="11" />
@@ -588,16 +530,7 @@ onBeforeUnmount(() => {
               <a class="pc-title" href="#" @click.prevent.stop="openEdit(p)">{{ titleOf(p) }}</a>
               <div class="pc-status">
                 <div class="st-line">
-                  <span class="st-pill" :class="passMetaOf(p).key">
-                    <span v-if="passMetaOf(p).icon || passMetaOf(p).key === 'todo'" class="st-ic">
-                      <span v-if="passMetaOf(p).key === 'todo'" class="st-dot"></span>
-                      <Icon v-else :name="passMetaOf(p).icon" :size="passMetaOf(p).key === 'judging' ? 11 : 10" />
-                    </span>
-                    {{ passMetaOf(p).label }}
-                  </span>
-                  <span v-for="s in sourceTagsOf(p)" :key="s.key" class="src-chip" :class="s.cls">
-                    <Icon :name="s.icon" :size="11" />{{ s.label }}
-                  </span>
+                  <PassPill :meta="passMeta(p)" />
                 </div>
                 <div class="sol-line" :class="hasSolOf(p) ? 'done' : 'todo'">
                   <Icon name="edit" :size="11" />
@@ -726,37 +659,10 @@ onBeforeUnmount(() => {
 .tbl td { cursor: default; }
 .tbl tbody tr { cursor: pointer; }
 
-/* 状态列：做题状态 + 来源标签 + 题解状态 */
-.st-head { width: 216px; }
+/* 状态列：做题状态 + 题解状态 */
+.st-head { width: 128px; }
 .st-col-wrap { white-space: nowrap; }
 .st-line { display: flex; align-items: center; gap: 6px; flex-wrap: nowrap; min-height: 24px; }
-.st-pill {
-  display: inline-flex; align-items: center; gap: 5px; height: 24px; padding: 0 9px 0 4px;
-  border-radius: 8px; font-size: 12px; font-weight: 700; line-height: 1; border: 1px solid transparent; flex: none;
-}
-.st-pill.ac { background: #ECFDF3; color: #15803D; border-color: #CBEFD9; padding-left: 3px; }
-.st-pill.fail { background: #FFF4EB; color: #C2410C; border-color: #FFDDC2; padding-left: 3px; }
-.st-pill.judging { background: #EEF4FF; color: #2457D6; border-color: #D3E1FF; padding-left: 3px; }
-.st-pill.todo { background: #F3F5F9; color: #64748B; border-color: #E3E8F0; padding-left: 5px; }
-.st-pill.loading, .st-pill.unknown { background: #F3F5F9; color: #94A3B8; border-color: #E3E8F0; padding: 0 9px; }
-.st-ic { width: 16px; height: 16px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; flex: none; }
-.st-pill.ac .st-ic { background: #16A34A; color: #fff; }
-.st-pill.fail .st-ic { background: #EA580C; color: #fff; }
-.st-pill.judging .st-ic { background: #3D63F5; color: #fff; }
-.st-pill.todo .st-ic { width: 14px; height: 14px; background: transparent; }
-.st-ic :deep(.ic) { width: 10px; height: 10px; stroke-width: 3; }
-.st-pill.judging .st-ic :deep(.ic) { width: 11px; height: 11px; stroke-width: 2; }
-.st-dot { width: 12px; height: 12px; border-radius: 50%; border: 1.6px solid #9AA6B8; display: inline-block; background: #fff; }
-.src-chip {
-  display: inline-flex; align-items: center; gap: 3px; height: 20px; padding: 0 6px; border-radius: 6px;
-  font-size: 11px; font-weight: 700; line-height: 1; border: 1px solid transparent; flex: none;
-}
-.src-chip.team { background: #F1F4F9; color: #475569; border-color: #E2E8F0; }
-.src-chip.train { background: #F3EEFF; color: #6D28D9; border-color: #E4D8FF; }
-.src-chip.contest-live { background: #FFF0F1; color: #BE123C; border-color: #FFD6DC; }
-.src-chip.contest-end { background: #FFF5F5; color: #9F5360; border-color: #F4DDE1; }
-.src-chip.contest-upcoming { background: #F8FAFC; color: #64748B; border-color: #E2E8F0; }
-.src-chip :deep(.ic) { width: 11px; height: 11px; stroke-width: 1.8; }
 .sol-line { display: flex; align-items: center; gap: 5px; margin-top: 4px; height: 17px; font-size: 11.5px; line-height: 1; }
 .sol-line.done { color: #3D63F5; font-weight: 600; }
 .sol-line.todo { color: #94A3B8; font-weight: 500; }

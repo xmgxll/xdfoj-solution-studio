@@ -14,6 +14,7 @@ import { createStore } from './store.mjs'
 import { createAiSettings } from './ai-settings.mjs'
 import { createOjJudge } from './oj-judge.mjs'
 import { createOjStatus } from './oj-status.mjs'
+import { createOjCodeFinder } from './oj-code.mjs'
 import { createAiBatch } from './ai-batch.mjs'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
@@ -606,39 +607,25 @@ async function ojApi(cfg, token, pathname, { method = 'GET', params = {}, body =
 /* ---------------- AI 批量题解服务 ---------------- */
 
 const aiSettings = createAiSettings({ dataDir: DATA_DIR, rootDir: ROOT })
-const ojJudge = createOjJudge({
-  ojRequest: async (pathname, opts = {}, timeoutMs = 12000) => {
-    const cfg = await readConfig()
-    const sess = await readOjSession()
-    if (!sess?.token) throw Object.assign(new Error('请先登录新东方 OJ 教师账号'), { code: 'OJ_AUTH' })
-    try {
-      return await ojApi(cfg, sess.token, pathname, opts, timeoutMs)
-    } catch (err) {
-      if (/fetch failed|ECONNREFUSED|ENOTFOUND|ETIMEDOUT|socket/i.test(String(err?.message || ''))) {
-        throw new Error('无法连接新东方 OJ，请检查网络后重试')
-      }
-      throw err
+
+async function serviceOjRequest(pathname, opts = {}, timeoutMs = 12000) {
+  const cfg = await readConfig()
+  const sess = await readOjSession()
+  if (!sess?.token) throw Object.assign(new Error('请先登录新东方 OJ 教师账号'), { code: 'OJ_AUTH' })
+  try {
+    return await ojApi(cfg, sess.token, pathname, opts, timeoutMs)
+  } catch (err) {
+    if (/fetch failed|ECONNREFUSED|ENOTFOUND|ETIMEDOUT|socket/i.test(String(err?.message || ''))) {
+      throw new Error('无法连接新东方 OJ，请检查网络后重试')
     }
+    throw err
   }
-})
-const aiBatch = createAiBatch({ dataDir: DATA_DIR, settings: aiSettings, judge: ojJudge, store })
-const ojStatus = createOjStatus({
-  dataDir: DATA_DIR,
-  store,
-  ojRequest: async (pathname, opts = {}, timeoutMs = 12000) => {
-    const cfg = await readConfig()
-    const sess = await readOjSession()
-    if (!sess?.token) throw Object.assign(new Error('请先登录新东方 OJ 教师账号'), { code: 'OJ_AUTH' })
-    try {
-      return await ojApi(cfg, sess.token, pathname, opts, timeoutMs)
-    } catch (err) {
-      if (/fetch failed|ECONNREFUSED|ENOTFOUND|ETIMEDOUT|socket/i.test(String(err?.message || ''))) {
-        throw new Error('无法连接新东方 OJ，请检查网络后重试')
-      }
-      throw err
-    }
-  }
-})
+}
+
+const ojJudge = createOjJudge({ ojRequest: serviceOjRequest })
+const ojStatus = createOjStatus({ store, ojRequest: serviceOjRequest })
+const ojCode = createOjCodeFinder({ ojRequest: serviceOjRequest })
+const aiBatch = createAiBatch({ dataDir: DATA_DIR, settings: aiSettings, judge: ojJudge, store, codeFinder: ojCode })
 
 /* -------- 读取本机 Edge / Chrome 中已登录的新东方 OJ 教师会话 -------- */
 
@@ -1082,7 +1069,13 @@ async function handleApi(req, res, url) {
 
   if (pathname === '/api/oj/problem-status' && req.method === 'GET') {
     try {
-      const data = await ojStatus.getProblemStatus({ refresh: url.searchParams.get('refresh') === '1' })
+      const gid = Number(url.searchParams.get('gid')) || 0
+      const ojIds = String(url.searchParams.get('ojIds') || '').split(',').map((x) => x.trim()).filter(Boolean)
+      const data = await ojStatus.getProblemStatus({
+        refresh: url.searchParams.get('refresh') === '1',
+        gid,
+        ojIds: ojIds.length ? ojIds : null
+      })
       return sendJson(res, 200, data)
     } catch (err) {
       const code = err.code === 'OJ_AUTH' ? 401 : 502
@@ -1459,5 +1452,4 @@ const server = http.createServer(async (req, res) => {
 
 server.listen(PORT, HOST, () => {
   console.log(`\n  题解工坊本地服务已启动： http://${HOST}:${PORT}\n  数据与配置目录：${DATA_DIR}\n`)
-  ojStatus.warmSources().catch(() => {})
 })
