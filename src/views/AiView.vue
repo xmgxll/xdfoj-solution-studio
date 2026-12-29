@@ -464,7 +464,7 @@ const form = reactive({
   extraPrompt: '',
   languages: ['cpp', 'python'],
   maxFixAttempts: 2,
-  autoAdopt: true
+  autoAdopt: false
 })
 const tasks = ref([])
 const creating = ref(false)

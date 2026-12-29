@@ -472,7 +472,7 @@ export function createAiBatch({ dataDir, settings, judge, store, codeFinder = nu
     running.set(taskId, p)
   }
 
-  async function createTask({ problemIds = [], styleId = '', providerMode = 'auto', languages = ['cpp', 'python'], maxFixAttempts = 2, autoAdopt = true, extraPrompt = '', trainingId = 0, groupId = 0, trainingTitle = '' } = {}) {
+  async function createTask({ problemIds = [], styleId = '', providerMode = 'auto', languages = ['cpp', 'python'], maxFixAttempts = 2, autoAdopt = false, extraPrompt = '', trainingId = 0, groupId = 0, trainingTitle = '' } = {}) {
     await load()
     const ids = [...new Set((Array.isArray(problemIds) ? problemIds : []).map(String).filter(Boolean))]
     if (!ids.length) throw Object.assign(new Error('先选择题号'), { statusCode: 400 })
@@ -524,7 +524,7 @@ export function createAiBatch({ dataDir, settings, judge, store, codeFinder = nu
       providerMode,
       languages: langs,
       maxFixAttempts: Math.min(3, Math.max(0, Number(maxFixAttempts) || 0)),
-      autoAdopt: autoAdopt !== false,
+      autoAdopt: autoAdopt === true,
       extraPrompt: promptText,
       trainingId: trainId,
       groupId: grpId,
