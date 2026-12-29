@@ -65,8 +65,8 @@ const activeStyle = computed(() => styles.value.find((s) => s.id === activeStyle
 const enabledProviders = computed(() => providers.value.filter((p) => p.enabled))
 
 const WORKBUDDY_MODELS = [
-  { id: 'hy4.1-flash', name: 'Hy4.1 flash', rate: 0, note: '默认' },
-  { id: 'hy4.1-flash-paid', name: 'Hy4.1 flash', rate: 0.03, note: '付费' },
+  { id: 'hy4.1-flash', name: 'Hy4.1 flash', rate: 0 },
+  { id: 'hy4.1-flash-paid', name: 'Hy4.1 flash', rate: 0.03 },
   { id: 'glm-5.3-flash', name: 'GLM-5.3-Flash', rate: 0.08 },
   { id: 'space-bunny', name: 'Space-Bunny', rate: 0.08 },
   { id: 'minimax-m3.1-flash', name: 'MiniMax-M3.1-Flash', rate: 0.08 },
@@ -90,7 +90,15 @@ const WORKBUDDY_MODELS = [
   { id: 'kimi-k3-1', name: 'Kimi-K3', rate: 1.62 },
 ]
 
-function creditText(rate) { return `x${Number(rate || 0).toFixed(2)}` }
+function creditText(rate) {
+  const n = Number(rate)
+  return `x${Number.isFinite(n) && n >= 0 ? n.toFixed(2) : '0.00'}`
+}
+function modelRateText(name, rate) { return `${name || '未填模型'} · 积分 ${creditText(rate)}` }
+function formatRateText(v) {
+  const n = Number(v)
+  return Number.isFinite(n) && n >= 0 ? Math.min(999, Math.round(n * 100) / 100).toFixed(2) : '1.00'
+}
 function creditClass(rate) {
   const r = Number(rate) || 0
   if (r === 0) return 'b-green'
@@ -207,7 +215,7 @@ const isWorkbuddyForm = computed(() => providerForm.value.type === 'cli' && /wor
 
 function blankProvider() {
   return {
-    id: '', name: '', type: 'api', enabled: true, creditRate: 1, timeoutSec: 120,
+    id: '', name: '', type: 'api', enabled: true, creditRate: 1, creditRateText: '1.00', timeoutSec: 120,
     baseUrl: '', model: '', apiKey: '', hasApiKey: false, apiKeyHint: '', maxTokens: 6144,
     command: '', argsText: '', promptMode: 'stdin', cwd: '', shell: false
   }
@@ -215,11 +223,12 @@ function blankProvider() {
 function openProvider(p = null) {
   modalTest.value = { ok: null, text: '' }
   if (p) {
-    const form = { ...blankProvider(), ...p, argsText: (p.args || []).join('\n') }
+    const form = { ...blankProvider(), ...p, argsText: (p.args || []).join('\n'), creditRateText: formatRateText(p.creditRate ?? 1) }
     if (isWorkbuddyProvider(p)) {
       const m = workbuddyModel(p)
       form.model = m.id
       form.creditRate = m.rate
+      form.creditRateText = formatRateText(m.rate)
     } else {
       form.model = providerModelId(p)
     }
@@ -229,6 +238,12 @@ function openProvider(p = null) {
   }
   providerModalOpen.value = true
 }
+function normalizeRateText() {
+  const raw = String(providerForm.value.creditRateText ?? '').trim()
+  if (raw === '') return
+  const n = Number(raw)
+  if (Number.isFinite(n) && n >= 0) providerForm.value.creditRateText = formatRateText(n)
+}
 function providerPayload() {
   const f = providerForm.value
   const isWorkbuddy = isWorkbuddyForm.value
@@ -236,6 +251,7 @@ function providerPayload() {
   p.args = String(f.argsText || '').split(/\r?\n/).map((x) => x.trim()).filter(Boolean)
   delete p.argsText
   delete p.apiKeyHint
+  delete p.creditRateText
   p.model = String(f.model || '').trim()
   if (isWorkbuddy) {
     const m = WORKBUDDY_MODELS.find((x) => x.id === p.model) || WORKBUDDY_MODELS[0]
@@ -244,8 +260,9 @@ function providerPayload() {
     p.creditRate = m.rate
   } else {
     if (p.type === 'cli') p.args = setModelArgs(p.args, p.model, false)
-    const r = Number(f.creditRate)
-    p.creditRate = Number.isFinite(r) && r >= 0 ? Math.min(999, Math.round(r * 100) / 100) : 1
+    const raw = String(f.creditRateText ?? '').trim()
+    const r = Number(raw)
+    p.creditRate = raw !== '' && Number.isFinite(r) && r >= 0 ? Math.min(999, Math.round(r * 100) / 100) : NaN
   }
   delete p.costTier
   if (!p.id) p.id = 'prov-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5)
@@ -588,7 +605,7 @@ onBeforeUnmount(() => { if (pollTimer) clearInterval(pollTimer) })
               <label>AI 通道</label>
               <select v-model="form.providerMode" class="select">
                 <option value="auto">自动（优先低倍率）</option>
-                <option v-for="p in enabledProviders" :key="p.id" :value="p.id">{{ p.name }} · {{ providerModelName(p) }} · 积分 {{ creditText(providerRate(p)) }}</option>
+                <option v-for="p in enabledProviders" :key="p.id" :value="p.id">{{ p.name }} · {{ modelRateText(providerModelName(p), providerRate(p)) }}</option>
               </select>
             </div>
           </div>
@@ -745,7 +762,7 @@ onBeforeUnmount(() => { if (pollTimer) clearInterval(pollTimer) })
               <div class="row wrap prov-name">
                 <b>{{ p.name }}</b>
                 <span class="badge b-blue">{{ p.type === 'cli' ? 'CLI' : 'API' }}</span>
-                <span class="badge" :class="creditClass(providerRate(p))">{{ providerModelName(p) }} · 积分 {{ creditText(providerRate(p)) }}</span>
+                <span class="badge" :class="creditClass(providerRate(p))">{{ modelRateText(providerModelName(p), providerRate(p)) }}</span>
                 <span v-if="!p.enabled" class="badge b-gray">已停用</span>
               </div>
               <div class="prov-ops">
@@ -844,17 +861,17 @@ onBeforeUnmount(() => { if (pollTimer) clearInterval(pollTimer) })
         <div class="field">
           <label>模型与积分倍率</label>
           <select v-if="isWorkbuddyForm" v-model="providerForm.model" class="select">
-            <option v-if="providerForm.model && !WORKBUDDY_MODELS.some((m) => m.id === providerForm.model)" :value="providerForm.model">{{ providerForm.model }} · 自定义</option>
-            <option v-for="m in WORKBUDDY_MODELS" :key="m.id" :value="m.id">{{ m.name }} · 积分 {{ creditText(m.rate) }}{{ m.note ? ' · ' + m.note : '' }}</option>
+            <option v-if="providerForm.model && !WORKBUDDY_MODELS.some((m) => m.id === providerForm.model)" :value="providerForm.model">{{ modelRateText(providerForm.model, providerForm.creditRate) }}</option>
+            <option v-for="m in WORKBUDDY_MODELS" :key="m.id" :value="m.id">{{ modelRateText(m.name, m.rate) }}</option>
           </select>
-          <div v-else class="model-rate-row">
-            <input v-model="providerForm.model" class="input mono" type="text" placeholder="模型名" />
-            <div class="rate-input">
-              <span>x</span>
-              <input v-model.number="providerForm.creditRate" type="number" min="0" step="0.01" aria-label="积分倍率" />
-            </div>
+          <div v-else class="model-rate-box">
+            <input v-model="providerForm.model" class="model-name-input mono" type="text" placeholder="模型名" />
+            <span class="rate-sep">·</span>
+            <span class="rate-edit">
+              <span class="rate-label">积分 x</span>
+              <input v-model="providerForm.creditRateText" class="rate-value mono" type="text" inputmode="decimal" aria-label="积分倍率" @blur="normalizeRateText" />
+            </span>
           </div>
-          <div class="field-tip">{{ isWorkbuddyForm ? '倍率按 WorkBuddy 当前配置' : '模型 + 积分倍率，自动按倍率从低到高' }}</div>
         </div>
       </div>
       <div class="field">
@@ -1042,18 +1059,21 @@ onBeforeUnmount(() => { if (pollTimer) clearInterval(pollTimer) })
 .err-text { color: var(--red); margin-top: 6px; }
 
 .form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-bottom: 12px; }
-.model-rate-row { display: flex; align-items: center; gap: 8px; }
-.model-rate-row > .input { flex: 1; min-width: 0; }
-.rate-input {
-  display: flex; align-items: center; flex: none; width: 108px; height: 38px; padding: 0 8px 0 10px;
+.model-rate-box {
+  display: flex; align-items: center; gap: 4px; height: 38px; padding: 0 11px;
   border: 1px solid var(--line); border-radius: 10px; background: #fff; box-sizing: border-box;
 }
-.rate-input:focus-within { border-color: var(--primary); }
-.rate-input span { color: var(--ink-3); font-size: 13px; font-weight: 700; font-family: var(--mono); }
-.rate-input input {
-  width: 100%; min-width: 0; height: 100%; padding: 0 0 0 2px; border: 0; outline: none;
-  background: transparent; color: var(--ink); font-size: 13px; font-family: var(--mono);
+.model-rate-box:focus-within { border-color: var(--primary); }
+.model-rate-box input {
+  height: 100%; min-width: 0; border: 0; outline: none; background: transparent;
+  color: var(--ink); font-size: 13px; font-family: var(--mono);
 }
+.model-name-input { flex: 1; padding: 0; }
+.rate-sep { color: var(--ink-3); flex: none; }
+.rate-edit { display: inline-flex; align-items: center; flex: none; }
+.rate-label { color: var(--ink-3); font-size: 12.5px; white-space: nowrap; }
+.rate-value { width: 42px; padding: 0; color: var(--ink) !important; }
+.model-rate-box input::placeholder { color: #A9B2C4; }
 .ai-page .field { min-width: 0; }
 .prompt-field { margin-bottom: 12px; }
 .prompt-ta { min-height: 76px; resize: vertical; line-height: 1.6; }
