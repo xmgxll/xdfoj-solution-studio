@@ -1068,6 +1068,39 @@ function isPrivateTraining(training) {
   return String(training?.auth || '').toLowerCase() === 'private'
 }
 
+function normOjIdentity(v) {
+  return String(v || '').trim().toLowerCase()
+}
+
+/** 训练创建者：训练作者、账号与当前登录教师的用户名 / 邮箱 / uid 一致 */
+function isTrainingCreator(training, user) {
+  if (!training || !user) return false
+  const mine = new Set(['username', 'email', 'uid'].map((k) => normOjIdentity(user[k])).filter(Boolean))
+  if (!mine.size) return false
+  return ['author', 'username'].some((k) => mine.has(normOjIdentity(training[k])))
+}
+
+/** 当前教师是否为训练所属团队的队长（5）；管理员（4）OJ 仍要求训练密码，不放行 */
+async function isTrainingTeamOwner(cfg, token, gid) {
+  const teamId = Number(gid) || 0
+  if (!teamId) return false
+  try {
+    const role = await ojApi(cfg, token, '/get-group-auth', { params: { gid: teamId } })
+    const auth = typeof role === 'number' ? role : Number(role?.auth ?? role?.userAuth) || 0
+    return auth === 5
+  } catch {
+    return false
+  }
+}
+
+/** 私有训练访问权限：OJ 已放行，或当前教师是创建者 / 所属团队队长 */
+async function canAccessTraining(cfg, token, session, training, access) {
+  if (!isPrivateTraining(training)) return true
+  if (access?.access === true) return true
+  if (isTrainingCreator(training, session?.user)) return true
+  return isTrainingTeamOwner(cfg, token, training?.gid)
+}
+
 /** 团队训练代理：GET 详情 / GET 题目（需已通过密码验证） / POST register（提交训练密码） */
 async function handleTrainingProxy(req, res, url, pathname) {
   const session = await readOjSession()
@@ -1087,7 +1120,7 @@ async function handleTrainingProxy(req, res, url, pathname) {
       ])
       if (!detail || typeof detail !== 'object') return sendJson(res, 404, { ok: false, error: '训练不存在或无权查看' })
       const training = normalizeTrainingDetail(detail, tid)
-      const accessOk = !isPrivateTraining(training) || access?.access === true
+      const accessOk = await canAccessTraining(cfg, session.token, session, training, access)
       return sendJson(res, 200, { ok: true, training, access: accessOk })
     }
     if (action === 'register' && req.method === 'POST') {
@@ -1109,7 +1142,7 @@ async function handleTrainingProxy(req, res, url, pathname) {
       ])
       if (!detail || typeof detail !== 'object') return sendJson(res, 404, { ok: false, error: '训练不存在或无权查看' })
       const training = normalizeTrainingDetail(detail, tid)
-      if (isPrivateTraining(training) && access?.access !== true) {
+      if (isPrivateTraining(training) && !(await canAccessTraining(cfg, session.token, session, training, access))) {
         return sendJson(res, 403, { ok: false, code: 'TRAINING_LOCKED', error: '该训练已加密，请输入团队训练密码后查看题目' })
       }
       const data = await ojApi(cfg, session.token, '/get-training-problem-list', { params: { tid } })
