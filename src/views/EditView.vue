@@ -549,7 +549,7 @@ onBeforeUnmount(() => {
               <div class="code-head">
                 <div class="row" style="gap: 8px">
                   <select v-model="c.lang" class="lang-select" aria-label="编程语言">
-                    <option value="cpp">C++ (C++17)</option>
+                    <option value="cpp">C++ (C++14)</option>
                     <option value="python">Python 3</option>
                   </select>
                   <span class="badge b-gray">{{ langLabel(c.lang) }}</span>

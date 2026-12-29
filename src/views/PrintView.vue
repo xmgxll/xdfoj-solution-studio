@@ -205,7 +205,7 @@ function problemHtml(job, p, idx, sols, assetUrls, stmtError = '') {
           try {
             body = hljs.getLanguage(lang) ? hljs.highlight(c.code, { language: lang, ignoreIllegals: true }).value : esc(c.code)
           } catch { body = esc(c.code) }
-          const suffix = lang === 'cpp' ? ' · C++17' : lang === 'python' ? ' · Python 3' : ''
+          const suffix = lang === 'cpp' ? ' · C++14' : lang === 'python' ? ' · Python 3' : ''
           return `<div class="code-wrap"><div class="code-cap"><span>参考代码</span><span class="lang">${esc(langLabel(lang) + suffix)}</span></div><pre><code class="hljs language-${esc(lang)}">${body}</code></pre></div>`
         }).join('')
         out.push(`<div class="p-sec"><div class="p-h">参考代码</div>${blocks}</div>`)
