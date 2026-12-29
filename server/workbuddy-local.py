@@ -103,6 +103,7 @@ class AcpClient:
         self.next_id += 1
         msg = {'jsonrpc': '2.0', 'id': mid, 'method': method, 'params': params}
         with requests.post(self.base + '/api/v1/acp', headers=self.headers, json=msg, timeout=timeout, stream=True) as r:
+            r.encoding = 'utf-8'
             r.raise_for_status()
             ctype = (r.headers.get('content-type') or '').lower()
             if 'text/event-stream' not in ctype:
