@@ -151,10 +151,10 @@ npm run dev:all        # 同时起 server(3789) 与 vite(5173)，vite 把 /api �
 
 1. **全站登录门**：未登录时所有页面（`/problems`、`/teams`、`/settings`、`/print` 等）只显示独立的两栏登录门（左深蓝品牌面板 + 右白底登录操作），不显示顶栏 / 导航 / 业务内容；登录后自动加载题库、团队等数据并进入原页面。除 `/api/health`、`/api/oj/auth*` 外，全部 API 在服务端统一校验教师登录态，未登录 / 过期 / 非教师账号均返回 `401 { ok:false, code:"NEED_LOGIN", error }`；前端业务接口遇到 401 会立刻退回登录门并提示。
    - 教师账号通过新东方统一身份认证（E2）登录。请先在 Microsoft Edge（或 Google Chrome）中打开 `https://code.xdf.cn/oj/` 并完成教师账号登录，然后回到题解工坊登录门点击「读取浏览器教师登录态」。
-   - 服务端用 `classic-level` 复制一份浏览器配置目录里的 LevelDB 快照，只读取 `code.xdf.cn` 的 `localStorage.token` 与 `userInfo`，校验 JWT 未过期、`isTeacher === "1"` 且账号有效后，写入本机 `server/data/oj-auth.json`（`method: "browser"`、`source: "Edge · Default"` 等来源信息）。
+   - 服务端用 `classic-level` 复制一份浏览器配置目录里的 LevelDB 快照，只读取 `code.xdf.cn` 的 `localStorage.token` 与 `userInfo`，校验 JWT 未过期、`isTeacher === "1"` 且账号有效后，写入本机 `server/data/oj-auth.json`（`method: "browser"`、`source: "Chrome · Default"` / `"Edge · Default"` 等来源信息）。自动扫描 Chrome / Chrome Beta / Chrome SxS / Chromium / Edge 的全部配置目录（不再只认 `Default` 与 `Profile N`），按最近写入时间排序优先使用刚登录的配置；Chrome / Edge 的 localStorage 是延迟批量落盘，若点击读取时磁盘快照里还没有 token，会在 6 秒内等待浏览器落盘（文件时间变化）后自动重读，仍找不到才返回「稍等几秒再点一次 / 改用令牌登录」的直白提示。
    - 兜底：登录门点击「改用令牌登录」，粘贴在已登录新东方 OJ 页面控制台执行 `localStorage.getItem('token')` 得到的令牌，服务端校验教师身份后保存（`method: "token"`）。
    - 读取到的教师会话只保存在本机硬盘 `server/data/oj-auth.json`（`server/data/` 已被 gitignore），**令牌不会返回给前端页面、不写日志、不提交仓库**；`GET /api/oj/auth` 只返回教师公开资料（`uid / username / nickname / avatar / email / school / isTeacher / titleName` 等）与登录方式 / 来源 / 过期时间，非教师账号返回 `loggedIn:false` 与「仅教师账号可用」。
-   - **账号信息与退出登录统一在「设置」页**：教师账号卡展示头像、姓名、学校、登录方式、账号、登录时间、有效期至，提供「重新读取」与「退出登录」（点击后弹出确认弹窗：退出后无法使用题库、团队与接口，需重新读取教师登录态）。令牌过期或退出后回到全站登录门，先在 Edge 重新登录新东方 OJ，再点「读取浏览器教师登录态」即可恢复。「团队」页只展示团队列表，不再放登录面板、刷新或退出登录按钮；题库侧栏同步卡也不再出现「同步与 API 设置」链接。
+   - **账号信息与退出登录统一在「设置」页**：教师账号卡展示头像、姓名、学校、登录方式、账号、登录时间、有效期至，提供「重新读取」与「退出登录」（点击后弹出确认弹窗：退出后无法使用题库、团队与接口，需重新读取教师登录态）。令牌过期或退出后回到全站登录门，先在 Edge / Chrome 重新登录新东方 OJ，再点「读取浏览器教师登录态」即可恢复。「团队」页只展示团队列表，不再放登录面板、刷新或退出登录按钮；题库侧栏同步卡也不再出现「同步与 API 设置」链接。
 2. **团队接口**（全部由本地服务携带已保存的教师令牌转发到 `https://code.xdf.cn/api/oj`，前端不接触令牌）：
 
 | 本地接口 | 上游 OJ 接口 | 说明 |
@@ -250,6 +250,10 @@ npm run dev:all        # 同时起 server(3789) 与 vite(5173)，vite 把 /api �
   - 白底封面：`.cover-page` 计算背景 `rgb(255,255,255)`，文案含「题解工坊 / XDFOJ 题解系统 / 内部资料 / 课堂题解讲义 / 题解讲义 / 徐茂公 / 2026 年 12 月」，不含 `COURSE HANDOUT` / `SOLUTION STUDIO` / `Designed by` / 「请勿外传」；统计显示「N 道题目 · N 种解法」（有参考代码时追加语言数）；
   - 团队训练带入标题：训练 34012 全选 5 题点「PDF 题解讲义」→ 跳转 `/export?from=training&title=L7-1-第2课-哈希表与字符串哈希`，导出中心预览标题、封面标题与页眉均为训练名称，版式弹窗标「来自团队训练 / 已带入训练名称，可修改」；手动改成其它标题后封面同步更新；390px 下版式弹窗不横向溢出；
   - 回归：`qa11.mjs` 全部通过；`print-check-v6.mjs` 全部通过；正式库保持 4474 题 + 0 题解。
+- **Chrome 登录态读取修复自检（2026-12-29，`browser-login-fix-test.mjs` 8 项全部通过）**：
+  - 模拟 Chrome 延迟落盘：点击读取时快照里没有 token，1.5 秒后浏览器才把 token / userInfo 写入 LevelDB；服务端等待重读后成功识别（`Chrome · Profile 7`，耗时约 1.9 秒），验证任意配置目录可识别且 6 秒等待窗有效；
+  - 模拟确实未登录：等待约 6.1 秒后返回 400 与直白错误「浏览器里没检测到新东方 OJ 教师登录态：请确认已在 Chrome / Edge 登录教师账号；刚登录的话稍等几秒再点一次，或改用令牌登录」；
+  - 真实环境：Chrome 已登录教师账号「徐茂公」，`POST /api/oj/auth/browser` 通过局域网地址返回 200 `Chrome · Default`，局域网页面直接进入题库、不再显示登录门；`qa11.mjs` 回归全部通过（登录态恢复为 `Chrome · Default`）。
 - `qa10.mjs` **团队训练专项**（真实 OJ 教师账号，43 项全部通过）：
   - 服务端：训练详情 / 访问状态、未解锁题目接口 403 `TRAINING_LOCKED`、空密码 400、错误密码透传 OJ 提示且不解锁、正确训练密码（xx0606）解锁后返回训练题目且字段完整、已解锁训练直接读取、不存在的训练返回清晰错误、不泄露令牌；
   - 入口与密码弹窗：`?tab=trainings` 直接激活训练标签、整卡点击进入 `/teams/1522/trainings/27615` 且导航「团队」激活、返回按钮回到训练标签；未解锁训练自动弹出密码弹窗、自动聚焦输入框且不渲染简介 / 题目 / 明文密码、关闭弹窗显示锁定占位页并可用「输入团队训练密码」重新打开、弹窗内空密码提示、错误密码提示「训练密码错误，请重新输入！」、显示隐藏切换、正确密码后弹窗关闭并显示简介与题目、刷新后不再弹窗且无需重复输入；

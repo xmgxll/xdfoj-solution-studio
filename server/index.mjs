@@ -604,8 +604,11 @@ function browserUserDataDirs() {
   const home = os.homedir()
   const list = []
   if (process.platform === 'win32' && process.env.LOCALAPPDATA) {
-    list.push({ browser: 'Edge', dir: path.join(process.env.LOCALAPPDATA, 'Microsoft', 'Edge', 'User Data') })
     list.push({ browser: 'Chrome', dir: path.join(process.env.LOCALAPPDATA, 'Google', 'Chrome', 'User Data') })
+    list.push({ browser: 'Chrome Beta', dir: path.join(process.env.LOCALAPPDATA, 'Google', 'Chrome Beta', 'User Data') })
+    list.push({ browser: 'Chrome SxS', dir: path.join(process.env.LOCALAPPDATA, 'Google', 'Chrome SxS', 'User Data') })
+    list.push({ browser: 'Chromium', dir: path.join(process.env.LOCALAPPDATA, 'Chromium', 'User Data') })
+    list.push({ browser: 'Edge', dir: path.join(process.env.LOCALAPPDATA, 'Microsoft', 'Edge', 'User Data') })
   } else if (process.platform === 'darwin') {
     list.push({ browser: 'Chrome', dir: path.join(home, 'Library', 'Application Support', 'Google', 'Chrome') })
     list.push({ browser: 'Edge', dir: path.join(home, 'Library', 'Application Support', 'Microsoft Edge') })
@@ -621,95 +624,131 @@ async function listBrowserProfiles() {
   for (const { browser, dir } of browserUserDataDirs()) {
     let entries = []
     try { entries = await fsp.readdir(dir, { withFileTypes: true }) } catch { continue }
-    const names = entries
-      .filter((e) => e.isDirectory() && (e.name === 'Default' || /^Profile \d+$/.test(e.name)))
-      .map((e) => e.name)
-      .sort((a, b) => (a === 'Default' ? -1 : b === 'Default' ? 1 : a.localeCompare(b)))
-    for (const profile of names) {
-      const lsDir = path.join(dir, profile, 'Local Storage', 'leveldb')
-      try {
-        const st = await fsp.stat(lsDir)
-        if (st.isDirectory()) out.push({ browser, profile, dir: lsDir, mtime: st.mtimeMs })
-      } catch { /* 该浏览器配置没有本地存储 */ }
+    for (const e of entries) {
+      if (!e.isDirectory()) continue
+      const lsDir = path.join(dir, e.name, 'Local Storage', 'leveldb')
+      let files = []
+      try { files = await fsp.readdir(lsDir) } catch { continue }
+      let mtime = 0
+      for (const f of files) {
+        if (f === 'LOCK' || f === 'LOG' || f === 'LOG.old') continue
+        try { const st = await fsp.stat(path.join(lsDir, f)); if (st.isFile() && st.mtimeMs > mtime) mtime = st.mtimeMs } catch { /* 忽略正在轮转的文件 */ }
+      }
+      out.push({ browser, profile: e.name, dir: lsDir, mtime })
     }
   }
+  // 最新写入的配置排在前面：Chrome / Edge 同时登录时优先用最近登录的那个
+  out.sort((a, b) => b.mtime - a.mtime)
   return out
 }
 
-/** 复制一份 localStorage 快照再读（Edge 运行时原文件被占用；只读取 code.xdf.cn 的 token / userInfo） */
+/** 复制一份 localStorage 快照再读（浏览器运行时原文件被占用；只读取 code.xdf.cn 的 token / userInfo） */
 async function readXdfBrowserStorage(lsDir) {
-  const tmp = await fsp.mkdtemp(path.join(os.tmpdir(), 'studio-oj-ls-'))
-  let db = null
-  try {
-    const files = await fsp.readdir(lsDir)
-    for (const f of files) {
-      if (f === 'LOCK') continue
-      try { await fsp.copyFile(path.join(lsDir, f), path.join(tmp, f)) } catch { /* 正在写入的文件跳过 */ }
-    }
-    db = new ClassicLevel(tmp, { keyEncoding: 'buffer', valueEncoding: 'buffer', createIfMissing: false })
-    await db.open()
-    const out = {}
-    for await (const [k, v] of db.iterator()) {
-      const ks = k.toString('utf8')
-      if (!ks.startsWith('_https://code.xdf.cn')) continue
-      const name = ks.replace(/^_https:\/\/code\.xdf\.cn[\x00-\x03]+/, '')
-      if (!['token', 'userInfo', 'userData'].includes(name)) continue
-      let val = ''
-      if (v.length) {
-        const prefix = v[0]
-        val = prefix === 0 ? v.subarray(1).toString('utf16le') : v.subarray(1).toString('utf8')
+  let lastErr = null
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const tmp = await fsp.mkdtemp(path.join(os.tmpdir(), 'studio-oj-ls-'))
+    let db = null
+    try {
+      const files = await fsp.readdir(lsDir)
+      for (const f of files) {
+        if (f === 'LOCK' || f === 'LOG' || f === 'LOG.old') continue
+        await fsp.copyFile(path.join(lsDir, f), path.join(tmp, f))
       }
-      out[name] = val
+      db = new ClassicLevel(tmp, { keyEncoding: 'buffer', valueEncoding: 'buffer', createIfMissing: false })
+      await db.open()
+      const out = {}
+      for await (const [k, v] of db.iterator()) {
+        const ks = k.toString('utf8')
+        if (!ks.startsWith('_https://code.xdf.cn') && !ks.startsWith('_http://code.xdf.cn')) continue
+        const name = ks.replace(/^_https?:\/\/code\.xdf\.cn[\x00-\x03]+/, '')
+        if (!['token', 'userInfo', 'userData'].includes(name)) continue
+        let val = ''
+        if (v.length) {
+          const prefix = v[0]
+          val = prefix === 0 ? v.subarray(1).toString('utf16le') : v.subarray(1).toString('utf8')
+        }
+        out[name] = val
+      }
+      return out
+    } catch (e) {
+      lastErr = e
+      await sleep(80)
+    } finally {
+      try { if (db) await db.close() } catch { /* ignore */ }
+      await fsp.rm(tmp, { recursive: true, force: true }).catch(() => {})
     }
-    return out
-  } finally {
-    try { if (db) await db.close() } catch { /* ignore */ }
-    await fsp.rm(tmp, { recursive: true, force: true }).catch(() => {})
   }
+  throw lastErr || new Error('读取浏览器本地存储失败')
 }
 
-/** 一键读取本机浏览器中新东方 OJ 的教师登录态，校验令牌有效后保存到本机 */
+/**
+ * 一键读取本机浏览器中新东方 OJ 的教师登录态，校验令牌有效后保存到本机。
+ * Chrome / Edge 的 localStorage 是延迟批量落盘的：刚在浏览器里登录完马上点读取，
+ * 磁盘快照里可能还没有 token。这里会在 6 秒内等待浏览器把数据写下来再重读。
+ */
 async function importTeacherSessionFromBrowser(cfg) {
-  const profiles = await listBrowserProfiles()
-  if (!profiles.length) throw new Error('没找到 Edge / Chrome 浏览器数据，请先在浏览器登录新东方 OJ，或改用令牌登录')
-  const tried = []
-  for (const p of profiles) {
-    let data = null
-    try { data = await readXdfBrowserStorage(p.dir) } catch (e) {
-      tried.push(`${p.browser} ${p.profile}: ${e.message || '读取失败'}`)
-      continue
-    }
-    const token = String(data.token || '').trim()
-    if (!token) continue
-    let user = null
-    try { user = data.userInfo ? JSON.parse(data.userInfo) : null } catch { /* ignore */ }
-    if (user && String(user.isTeacher ?? '') !== '1') {
-      tried.push(`${p.browser} 里是学员账号，请改用教师账号登录`)
-      continue
-    }
-    const exp = jwtExpMs(token)
-    if (exp && exp < Date.now()) {
-      tried.push(`${p.browser} 的新东方 OJ 登录已过期，请重新登录`)
-      continue
-    }
-    try {
-      await ojApi(cfg, token, '/get-group-list', { params: { currentPage: 1, limit: 1, onlyMine: 'true' } })
-    } catch (e) {
-      tried.push(`${p.browser} 的新东方 OJ 登录已失效，请重新登录`)
-      continue
-    }
-    const session = {
-      token,
-      user: slimOjUser(user) || { uid: '', username: '', nickname: '新东方 OJ 教师', isTeacher: '1' },
-      loginAt: new Date().toISOString(),
-      method: 'browser',
-      browser: p.browser,
-      profile: p.profile
-    }
-    await writeOjSession(session)
-    return { session, browser: p.browser, profile: p.profile }
+  const WAIT_MS = 6000
+  const started = Date.now()
+  let tried = []
+  let sawDataDir = false
+  for (const { dir } of browserUserDataDirs()) {
+    try { const st = await fsp.stat(dir); if (st.isDirectory()) { sawDataDir = true; break } } catch { /* ignore */ }
   }
-  throw new Error(tried[0] || '浏览器里没检测到教师登录态，请先在 Edge / Chrome 登录新东方 OJ')
+  let lastFp = null
+  while (true) {
+    const profiles = await listBrowserProfiles()
+    if (profiles.length) sawDataDir = true
+    const fp = profiles.map((p) => `${p.browser}:${p.profile}:${p.mtime}`).join('|')
+    if (fp !== lastFp) {
+      lastFp = fp
+      const roundTried = []
+      let sawToken = false
+      for (const p of profiles) {
+        let data = null
+        try { data = await readXdfBrowserStorage(p.dir) } catch (e) {
+          roundTried.push(`${p.browser} ${p.profile}: ${e.message || '读取失败'}`)
+          continue
+        }
+        const token = String(data.token || '').trim()
+        if (!token) continue
+        sawToken = true
+        let user = null
+        try { user = data.userInfo ? JSON.parse(data.userInfo) : null } catch { /* ignore */ }
+        if (user && String(user.isTeacher ?? '') !== '1') {
+          roundTried.push(`${p.browser} 里是学员账号，请改用教师账号登录`)
+          continue
+        }
+        const exp = jwtExpMs(token)
+        if (exp && exp < Date.now()) {
+          roundTried.push(`${p.browser} 的新东方 OJ 登录已过期，请重新登录`)
+          continue
+        }
+        try {
+          await ojApi(cfg, token, '/get-group-list', { params: { currentPage: 1, limit: 1, onlyMine: 'true' } })
+        } catch (e) {
+          roundTried.push(`${p.browser} 的新东方 OJ 登录已失效，请重新登录`)
+          continue
+        }
+        const session = {
+          token,
+          user: slimOjUser(user) || { uid: '', username: '', nickname: '新东方 OJ 教师', isTeacher: '1' },
+          loginAt: new Date().toISOString(),
+          method: 'browser',
+          browser: p.browser,
+          profile: p.profile
+        }
+        await writeOjSession(session)
+        return { session, browser: p.browser, profile: p.profile }
+      }
+      tried = roundTried
+      if (sawToken) break
+    }
+    if (!sawDataDir || Date.now() - started >= WAIT_MS) break
+    await sleep(200)
+  }
+  if (!sawDataDir) throw new Error('没找到 Chrome / Edge 浏览器数据，请先打开 Chrome 或 Edge 登录新东方 OJ，或改用令牌登录')
+  if (tried.length) throw new Error([...new Set(tried)].slice(0, 3).join('；'))
+  throw new Error('浏览器里没检测到新东方 OJ 教师登录态：请确认已在 Chrome / Edge 登录教师账号；刚登录的话稍等几秒再点一次，或改用令牌登录')
 }
 
 /** 手动粘贴 OJ 登录令牌（localStorage.token）的兜底登录，校验可用后保存 */
