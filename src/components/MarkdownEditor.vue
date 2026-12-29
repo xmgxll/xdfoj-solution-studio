@@ -1,9 +1,24 @@
 <script setup>
 import { computed } from 'vue'
-import { MdEditor } from 'md-editor-v3'
+import { config, MdEditor } from 'md-editor-v3'
 import 'md-editor-v3/lib/style.css'
+import hljs from 'highlight.js'
+import katex from 'katex'
+import Cropper from 'cropperjs'
+import 'highlight.js/styles/atom-one-light.css'
+import 'katex/dist/katex.min.css'
+import 'cropperjs/dist/cropper.min.css'
 import { state, addAssetFromBlob, toast } from '../lib/store'
 import { assetsToUrls, urlsToAssets } from '../lib/markdown'
+
+// 使用本地打包的 highlight.js / KaTeX，避免 md-editor-v3 默认从 unpkg 加载（离线可用，也符合 CSP）
+config({
+  editorExtensions: {
+    highlight: { instance: hljs },
+    katex: { instance: katex },
+    cropper: { instance: Cropper }
+  }
+})
 
 const props = defineProps({
   modelValue: { type: String, default: '' },
@@ -54,6 +69,9 @@ async function onUploadImg(files, callback) {
       :toolbars="toolbars"
       :placeholder="placeholder"
       :show-code-row-number="true"
+      :no-mermaid="true"
+      :no-prettier="true"
+      :no-echarts="true"
       :on-upload-img="onUploadImg"
       style="height: 100%"
     />

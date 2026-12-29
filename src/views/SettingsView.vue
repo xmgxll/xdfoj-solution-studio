@@ -116,13 +116,15 @@ async function refreshStorage() {
 
 async function backupAll() {
   try {
-    const { blob, filename: fname } = await exportPackage({
+    const backupName = `题解工坊-完整备份-${todayStamp()}.zip`
+    const { blob } = await exportPackage({
       scope: 'all',
-      include: { assets: true, notes: true }
+      include: { assets: true, notes: true },
+      filename: backupName,
+      recordHistory: false
     })
-    downloadBlob(blob, `题解工坊-完整备份-${todayStamp()}.zip`)
-    lastExport.value = readLS('studio:lastPackageExport', null)
-    toast(`已导出完整备份 ${fname}`)
+    downloadBlob(blob, backupName)
+    toast(`已导出完整备份 ${backupName}`)
   } catch (e) {
     toast('备份失败：' + (e.message || e), 'error')
   }

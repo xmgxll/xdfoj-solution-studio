@@ -3,10 +3,11 @@
 // 重要：题面不落库，只缓存在 state.statements（内存），刷新页面即丢弃，下次打开重新从 OJ 取。
 import { state, addProblem, stmtKey, setCatalog } from './store'
 import { markOjExpired } from './teams'
+import { apiFetch } from './http'
 import { nowISO } from './utils'
 
 async function jsonFetch(url, options = {}) {
-  const res = await fetch(url, options)
+  const res = await apiFetch(url, options)
   const text = await res.text()
   let data = null
   try {

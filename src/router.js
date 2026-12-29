@@ -19,7 +19,7 @@ const routes = [
   { path: '/teams/:gid/trainings/:tid', name: 'teamTraining', component: TrainingDetailView, meta: { title: '团队训练' } },
   { path: '/export', name: 'export', component: ExportView, meta: { title: '导出中心' } },
   { path: '/ai', name: 'ai', component: AiView, meta: { title: 'AI 生成' } },
-  { path: '/data', redirect: { path: '/settings', query: { tab: 'data' } } },
+  { path: '/data', redirect: (to) => ({ path: '/settings', query: { ...to.query, tab: to.query.tab || 'data' } }) },
   { path: '/settings', name: 'settings', component: SettingsView, meta: { title: '数据包与设置' } },
   { path: '/print', name: 'print', component: PrintView, meta: { bare: true, title: 'PDF 排版' } },
   { path: '/:pathMatch(.*)*', redirect: '/problems' }

@@ -1,5 +1,6 @@
 <script setup>
 import { onMounted, onBeforeUnmount, watch, ref } from 'vue'
+import '../lib/prism-manual'
 import { createEditor, createToolbar } from '@wangeditor/editor'
 import '@wangeditor/editor/dist/css/style.css'
 import { state, addAssetFromBlob, toast } from '../lib/store'

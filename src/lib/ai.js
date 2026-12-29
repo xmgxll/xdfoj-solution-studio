@@ -1,8 +1,9 @@
 // AI 通道 / 风格模板 / 批量生成任务接口
 import { markOjExpired } from './teams'
+import { apiFetch } from './http'
 
 async function aiRequest(url, options = {}) {
-  const res = await fetch(url, options)
+  const res = await apiFetch(url, options)
   const text = await res.text()
   let data = null
   try { data = text ? JSON.parse(text) : null } catch { throw new Error('本地服务返回异常，请确认服务正在运行') }

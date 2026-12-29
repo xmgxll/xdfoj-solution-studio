@@ -271,22 +271,22 @@ export function blankSolution(problemId, orderIdx = 0) {
   }
 }
 
-export async function addSolution(problemId, partial = {}) {
+export async function addSolution(problemId, partial = {}, options = {}) {
   const existing = solutionsOf(problemId)
   const orderIdx = existing.length ? Math.max(...existing.map((s) => s.orderIdx ?? 0)) + 1 : 0
   const sol = { ...blankSolution(problemId, orderIdx), ...partial, orderIdx }
-  await putSolution(toPlain(sol))
+  await putSolution(toPlain(sol), options)
   state.solutions.push(sol)
   touchProblem(problemId)
   return sol
 }
 
-export async function updateSolution(id, patch, { touch = true } = {}) {
+export async function updateSolution(id, patch, { touch = true, keepalive = false } = {}) {
   const s = state.solutions.find((x) => x.id === id)
   if (!s) return null
   Object.assign(s, patch)
   s.updatedAt = nowISO()
-  await putSolution(toPlain(s))
+  await putSolution(toPlain(s), { keepalive })
   if (touch) touchProblem(s.problemId)
   return s
 }

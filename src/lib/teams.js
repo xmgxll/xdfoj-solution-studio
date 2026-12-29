@@ -1,5 +1,6 @@
 // 新东方 OJ 教师登录态 + 团队接口（全部走本机 127.0.0.1:3789 的薄服务代理，令牌不落浏览器）
 import { reactive } from 'vue'
+import { apiFetch } from './http'
 
 export const ojAuth = reactive({
   loaded: false,
@@ -67,7 +68,7 @@ export function markOjExpired(message) {
 async function postAuth(path, body) {
   let res
   try {
-    res = await fetch(path, {
+    res = await apiFetch(path, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body || {})
@@ -106,7 +107,7 @@ function markExpired(message) {
 async function teamGet(path, { method = 'GET', body } = {}) {
   let res
   try {
-    res = await fetch(path, {
+    res = await apiFetch(path, {
       method,
       cache: 'no-store',
       headers: body !== undefined ? { 'Content-Type': 'application/json' } : undefined,

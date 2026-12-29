@@ -27,6 +27,10 @@ watch(page, (v) => writeLS('studio:page', v))
 watch(pageSize, (v) => writeLS('studio:pageSize', v))
 
 const exportingPkg = ref(false)
+const selectedWithSolutionsCount = computed(() => {
+  const map = solutionsByProblem.value
+  return state.selectedIds.filter((id) => (map.get(id) || []).length > 0).length
+})
 
 /* ---------- 自动同步 XDFOJ 全部题目（服务端多页拉取 → 本地硬盘数据库登记题号） ---------- */
 
@@ -290,6 +294,7 @@ function goAi() {
 
 async function exportSelectedPackage() {
   if (!state.selectedIds.length || exportingPkg.value) return
+  if (!selectedWithSolutionsCount.value) { toast('所选题目暂无题解，无法导出数据包', 'error'); return }
   exportingPkg.value = true
   try {
     const { blob, filename, manifest } = await exportPackage({
@@ -598,7 +603,13 @@ onBeforeUnmount(() => {
         <div class="fb-sep"></div>
         <button class="fb-btn" type="button" @click="goAi"><Icon name="sparkles" :size="15" /> AI 生成</button>
         <button class="fb-btn" type="button" @click="goExport"><Icon name="download" :size="15" /> 导出 PDF</button>
-        <button class="fb-btn" type="button" :disabled="exportingPkg" @click="exportSelectedPackage">
+        <button
+          class="fb-btn"
+          type="button"
+          :disabled="exportingPkg || selectedWithSolutionsCount === 0"
+          :title="selectedWithSolutionsCount === 0 ? '所选题目暂无题解，无法导出数据包' : ''"
+          @click="exportSelectedPackage"
+        >
           <span v-if="exportingPkg" class="spin"></span><Icon v-else name="package" :size="15" /> 导出数据包
         </button>
         <button class="fb-btn ghost" type="button" @click="clearSelection"><Icon name="x" :size="15" /> 取消选择</button>

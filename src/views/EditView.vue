@@ -1,6 +1,6 @@
 <script setup>
-import { ref, reactive, computed, watch, onBeforeUnmount, nextTick } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { ref, reactive, computed, watch, onBeforeUnmount, nextTick, defineAsyncComponent } from 'vue'
+import { useRoute, useRouter, onBeforeRouteLeave } from 'vue-router'
 import {
   state, problemById, solutionsOf, addSolution, updateSolution, deleteSolution, duplicateSolution,
   setSelected, toast, statementEntryOf, statementOf, ojUrlOf, catalogOf
@@ -12,9 +12,11 @@ import {
 } from '../lib/utils'
 import Icon from '../components/Icon.vue'
 import MarkdownEditor from '../components/MarkdownEditor.vue'
-import RichEditor from '../components/RichEditor.vue'
 import CodeEditor from '../components/CodeEditor.vue'
 import Modal from '../components/Modal.vue'
+
+// 富文本编辑器及其 wangEditor / Prism 依赖按需加载，避免进入编辑页时扫描旧页面 DOM
+const RichEditor = defineAsyncComponent(() => import('../components/RichEditor.vue'))
 
 const route = useRoute()
 const router = useRouter()
@@ -79,6 +81,20 @@ const saveBlocked = ref(false)
 let loadingForm = false
 let dirty = false
 let saveTimer = null
+let pendingSnapshot = null
+let draftSavedId = ''
+let draftTempId = ''
+let saveQueue = Promise.resolve()
+let savingCount = 0
+
+function resetSaveState() {
+  clearTimeout(saveTimer)
+  saveTimer = null
+  dirty = false
+  pendingSnapshot = null
+  draftSavedId = ''
+  draftTempId = ''
+}
 
 function loadDraft() {
   loadingForm = true
@@ -94,7 +110,7 @@ function loadDraft() {
   tagEditOpen.value = false
   savedText.value = '尚未保存'
   saveBlocked.value = false
-  dirty = false
+  resetSaveState()
   nextTick(() => { loadingForm = false })
 }
 
@@ -127,13 +143,14 @@ function loadForm(sol) {
   const stamp = sol.updatedAt || problem.value?.updatedAt
   savedText.value = stamp ? `已自动保存 ${pad2(new Date(stamp).getHours())}:${pad2(new Date(stamp).getMinutes())}` : '尚未保存'
   saveBlocked.value = false
-  dirty = false
+  resetSaveState()
   nextTick(() => { loadingForm = false })
 }
 
 watch(() => problem.value?.id, () => {
   draft.value = false
   activeIdx.value = 0
+  resetSaveState()
 })
 watch(
   () => `${problem.value?.id || ''}|${activeSolution.value ? 'sol:' + activeSolution.value.id : 'draft'}`,
@@ -149,6 +166,7 @@ watch(form, () => {
   dirty = true
   saveBlocked.value = false
   savedText.value = '正在保存…'
+  pendingSnapshot = buildSnapshot()
   clearTimeout(saveTimer)
   saveTimer = setTimeout(() => { persistNow() }, 650)
 }, { deep: true })
@@ -167,44 +185,75 @@ function buildPayload() {
   }
 }
 
-async function persistNow() {
+// 保存当前表单的快照：即使路由已切走，保存仍使用快照里的题目/解法 id，不依赖响应式 route
+function buildSnapshot() {
+  const p = problem.value
+  if (!p) return null
+  const sol = activeSolution.value
+  const payload = buildPayload()
+  if (!sol) {
+    if (!draftTempId) draftTempId = uid('s')
+    payload.id = draftTempId
+  }
+  return {
+    problemId: p.id,
+    solutionId: sol?.id || null,
+    isDraft: !sol,
+    payload,
+    missing: [...missingFields.value]
+  }
+}
+
+function persistNow({ snapshot = null, keepalive = false } = {}) {
   clearTimeout(saveTimer)
-  if (!problem.value) return 'noop'
-  if (!dirty) return 'noop'
-  // 必填项未填完：不保存、不新建记录
-  if (missingFields.value.length) {
+  saveTimer = null
+  if (!dirty) return Promise.resolve('noop')
+  const snap = snapshot || buildSnapshot() || pendingSnapshot
+  if (!snap) return Promise.resolve('noop')
+  if (snap.missing?.length) {
     saveBlocked.value = true
-    savedText.value = `尚未保存：请填写${missingFields.value.join('、')}`
-    return 'invalid'
+    savedText.value = `尚未保存：请填写${snap.missing.join('、')}`
+    return Promise.resolve('invalid')
   }
+  dirty = false
+  pendingSnapshot = null
+  savingCount++
   saving.value = true
-  try {
-    const payload = buildPayload()
-    const sol = activeSolution.value
-    saveBlocked.value = false
-    if (!sol) {
-      // 草稿：必填项齐全才落库，避免留下一份空题解
-      const created = await addSolution(problem.value.id, payload)
-      activeIdx.value = solutionsOf(problem.value.id).findIndex((s) => s.id === created.id)
-      draft.value = false
-      dirty = false
-      const d = new Date()
-      savedText.value = `已自动保存 ${pad2(d.getHours())}:${pad2(d.getMinutes())}`
+  const task = saveQueue.then(async () => {
+    try {
+      let solId = snap.solutionId || (snap.isDraft ? draftSavedId : null)
+      if (!solId) {
+        const created = await addSolution(snap.problemId, snap.payload, { keepalive })
+        draftSavedId = created.id
+        if (problem.value?.id === snap.problemId) {
+          activeIdx.value = solutionsOf(snap.problemId).findIndex((s) => s.id === created.id)
+          draft.value = false
+        }
+      } else {
+        const updated = await updateSolution(solId, snap.payload, { touch: true, keepalive })
+        if (!updated) throw new Error('题解不存在或已被删除')
+      }
+      if (problem.value?.id === snap.problemId && !dirty) {
+        saveBlocked.value = false
+        const d = new Date()
+        savedText.value = `已自动保存 ${pad2(d.getHours())}:${pad2(d.getMinutes())}`
+      }
       return 'saved'
+    } catch (e) {
+      if (problem.value?.id === snap.problemId) {
+        dirty = true
+        saveBlocked.value = true
+        savedText.value = '保存失败，请重试'
+        toast('保存失败：' + (e.message || e), 'error')
+      }
+      return 'error'
+    } finally {
+      savingCount = Math.max(0, savingCount - 1)
+      saving.value = savingCount > 0
     }
-    await updateSolution(sol.id, payload, { touch: true })
-    dirty = false
-    const d = new Date()
-    savedText.value = `已自动保存 ${pad2(d.getHours())}:${pad2(d.getMinutes())}`
-    return 'saved'
-  } catch (e) {
-    saveBlocked.value = true
-    savedText.value = '保存失败，请重试'
-    toast('保存失败：' + (e.message || e), 'error')
-    return 'error'
-  } finally {
-    saving.value = false
-  }
+  })
+  saveQueue = task.then(() => {}, () => {})
+  return task
 }
 
 async function manualSave() {
@@ -340,14 +389,42 @@ async function goAi() {
 
 function backToList() { router.push('/problems') }
 
-function onBeforeUnload() {
-  if (dirty) persistNow()
+document.addEventListener('pagehide', flushKeepalive)
+document.addEventListener('visibilitychange', onVisibilityChange)
+
+function flushKeepalive() {
+  if (!dirty) return
+  const snap = pendingSnapshot || buildSnapshot()
+  if (!snap || snap.missing?.length) return
+  persistNow({ snapshot: snap, keepalive: true })
 }
-window.addEventListener('beforeunload', onBeforeUnload)
+
+function onVisibilityChange() {
+  if (document.visibilityState === 'hidden') flushKeepalive()
+}
+
+// 离开编辑页：先把最后修改保存完成，再放行路由；内容不完整或保存失败时先确认
+onBeforeRouteLeave(async () => {
+  clearTimeout(saveTimer)
+  saveTimer = null
+  if (!dirty) return true
+  const snap = buildSnapshot() || pendingSnapshot
+  if (!snap) return true
+  if (snap.missing?.length) {
+    return window.confirm(`当前题解还没填完（缺少：${snap.missing.join('、')}），离开后不会保存。确定离开？`)
+  }
+  const r = await persistNow({ snapshot: snap })
+  if (r === 'error') return window.confirm('保存失败，离开后本次修改会丢失。仍要离开吗？')
+  return true
+})
 
 onBeforeUnmount(() => {
-  window.removeEventListener('beforeunload', onBeforeUnload)
-  if (dirty) persistNow()
+  window.removeEventListener('pagehide', flushKeepalive)
+  document.removeEventListener('visibilitychange', onVisibilityChange)
+  if (dirty) {
+    const snap = pendingSnapshot || buildSnapshot()
+    if (snap && !snap.missing?.length) persistNow({ snapshot: snap, keepalive: true })
+  }
 })
 </script>
 

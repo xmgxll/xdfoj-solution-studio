@@ -3,6 +3,7 @@
 // 只监听 127.0.0.1，不对外网开放；Token 只写入本机 server/data/config.json（已 gitignore）。
 
 import http from 'node:http'
+import crypto from 'node:crypto'
 import fs from 'node:fs'
 import fsp from 'node:fs/promises'
 import os from 'node:os'
@@ -30,6 +31,126 @@ const HOST = '127.0.0.1'
 const PORT = Number(process.env.PORT || 3789)
 const CATALOG_TTL_MS = 6 * 3600 * 1000
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+
+/* ---------------- 本地服务安全边界 ---------------- */
+
+// 浏览器侧写请求必须携带的 CSRF 令牌（前端启动后从 GET /api/csrf 获取，不写入磁盘）
+const CSRF_TOKEN = crypto.randomBytes(24).toString('hex')
+const CSRF_HEADER = 'x-studio-csrf'
+const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS'])
+const ASSET_MIME = new Map([
+  ['image/png', 'png'],
+  ['image/jpeg', 'jpg'],
+  ['image/gif', 'gif'],
+  ['image/webp', 'webp']
+])
+
+// 只接受本机回环地址访问，防 DNS rebinding
+function isLoopbackHost(hostHeader) {
+  const raw = String(hostHeader || '').trim().toLowerCase()
+  if (!raw) return false
+  let hostname = raw
+  if (raw.startsWith('[')) {
+    const end = raw.indexOf(']')
+    if (end === -1) return false
+    hostname = raw.slice(0, end + 1)
+  } else {
+    hostname = raw.split(':')[0]
+  }
+  return hostname === '127.0.0.1' || hostname === 'localhost' || hostname === '[::1]'
+}
+
+function isSameOriginRequest(req) {
+  const origin = String(req.headers.origin || '').trim()
+  if (!origin) return true
+  if (origin === 'null') return false
+  try {
+    const o = new URL(origin)
+    if (o.protocol !== 'http:' && o.protocol !== 'https:') return false
+    return o.host.toLowerCase() === String(req.headers.host || '').toLowerCase()
+  } catch {
+    return false
+  }
+}
+
+function hasBrowserMarker(req) {
+  // Node/curl 脚本不会带 Origin 或 Sec-Fetch-Site（undici 只会带 Sec-Fetch-Mode: cors）
+  return !!(req.headers.origin || req.headers['sec-fetch-site'])
+}
+
+function safeTokenEqual(input) {
+  const a = Buffer.from(String(input || ''))
+  const b = Buffer.from(CSRF_TOKEN)
+  return a.length === b.length && crypto.timingSafeEqual(a, b)
+}
+
+// 返回 null 表示放行，否则返回 { status, code, error }
+function checkApiRequest(req, url) {
+  if (!isLoopbackHost(req.headers.host)) {
+    return { status: 403, code: 'BAD_HOST', error: '仅允许通过本机地址访问服务' }
+  }
+  if (SAFE_METHODS.has(req.method || 'GET')) return null
+  const sfs = String(req.headers['sec-fetch-site'] || '').toLowerCase()
+  if (sfs && sfs !== 'same-origin' && sfs !== 'none') {
+    return { status: 403, code: 'CSRF_BLOCKED', error: '已拒绝跨站请求' }
+  }
+  if (!isSameOriginRequest(req)) {
+    return { status: 403, code: 'CSRF_BLOCKED', error: '已拒绝跨站请求' }
+  }
+  if (hasBrowserMarker(req) && !safeTokenEqual(req.headers[CSRF_HEADER])) {
+    return { status: 403, code: 'CSRF_INVALID', error: '页面令牌已失效，请刷新页面后重试' }
+  }
+  // JSON 接口拒绝 text/plain、表单等可被跨站简单请求伪造的 Content-Type
+  if (url.pathname !== '/api/db/asset') {
+    const ct = String(req.headers['content-type'] || '').toLowerCase()
+    const hasBody = Number(req.headers['content-length'] || 0) > 0 || !!req.headers['transfer-encoding']
+    if (ct && !ct.startsWith('application/json')) {
+      return { status: 415, code: 'BAD_CONTENT_TYPE', error: '请求头 Content-Type 需为 application/json' }
+    }
+    if (hasBody && !ct.startsWith('application/json')) {
+      return { status: 415, code: 'BAD_CONTENT_TYPE', error: '请求头 Content-Type 需为 application/json' }
+    }
+  }
+  return null
+}
+
+function sniffImageType(buf) {
+  if (!buf || buf.length < 4) return ''
+  if (buf.length >= 8 && buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47 && buf[4] === 0x0d && buf[5] === 0x0a && buf[6] === 0x1a && buf[7] === 0x0a) return 'image/png'
+  if (buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return 'image/jpeg'
+  if (buf.length >= 6) {
+    const head6 = buf.subarray(0, 6).toString('ascii')
+    if (head6 === 'GIF87a' || head6 === 'GIF89a') return 'image/gif'
+  }
+  if (buf.length >= 12 && buf.subarray(0, 4).toString('ascii') === 'RIFF' && buf.subarray(8, 12).toString('ascii') === 'WEBP') return 'image/webp'
+  return ''
+}
+
+function normalizeImageMime(type) {
+  const t = String(type || '').split(';')[0].trim().toLowerCase()
+  if (t === 'image/jpg' || t === 'image/pjpeg') return 'image/jpeg'
+  return t
+}
+
+function applySecurityHeaders(res) {
+  res.setHeader('X-Content-Type-Options', 'nosniff')
+  res.setHeader('X-Frame-Options', 'SAMEORIGIN')
+  res.setHeader('Referrer-Policy', 'same-origin')
+  res.setHeader('Content-Security-Policy', [
+    "default-src 'self'",
+    "script-src 'self'",
+    "style-src 'self' 'unsafe-inline'",
+    "img-src 'self' data: blob: https: http:",
+    "font-src 'self' data:",
+    "connect-src 'self'",
+    "worker-src 'self' blob:",
+    "frame-src 'self' blob:",
+    "object-src 'none'",
+    "base-uri 'self'",
+    "form-action 'self'",
+    "frame-ancestors 'self'"
+  ].join('; '))
+}
 
 // 真实接口约定（见 XDFOJ_API接口清单.md）：
 //   Base：https://code.xdf.cn/api/oj；响应 { status: 200, data, msg }；
@@ -1018,6 +1139,14 @@ async function handleTrainingProxy(req, res, url, pathname) {
 async function handleApi(req, res, url) {
   const pathname = url.pathname
 
+  const blocked = checkApiRequest(req, url)
+  if (blocked) return sendJson(res, blocked.status, { ok: false, code: blocked.code, error: blocked.error })
+
+  if (pathname === '/api/csrf' && req.method === 'GET') {
+    if (!isSameOriginRequest(req)) return sendJson(res, 403, { ok: false, code: 'CSRF_BLOCKED', error: '已拒绝跨站请求' })
+    return sendJson(res, 200, { ok: true, token: CSRF_TOKEN })
+  }
+
   if (pathname === '/api/health' && req.method === 'GET') {
     return sendJson(res, 200, { ok: true, name: 'xdfoj-solution-studio', version: '1.3.0' })
   }
@@ -1110,11 +1239,18 @@ async function handleApi(req, res, url) {
   if (pathname === '/api/db/asset' && req.method === 'POST') {
     try {
       const id = String(url.searchParams.get('id') || '')
-      const type = String(url.searchParams.get('type') || 'image/png')
+      const declaredType = normalizeImageMime(url.searchParams.get('type') || '')
       const name = String(url.searchParams.get('name') || '')
       const buf = await readRawBody(req)
       if (!buf.length) return sendJson(res, 400, { ok: false, error: '图片内容为空' })
-      const asset = await store.putAsset(id, buf, type, name)
+      const actualType = sniffImageType(buf)
+      if (!actualType || !ASSET_MIME.has(actualType)) {
+        return sendJson(res, 400, { ok: false, error: '仅支持 PNG / JPG / GIF / WebP 图片' })
+      }
+      if (declaredType && declaredType !== 'application/octet-stream' && declaredType !== actualType) {
+        return sendJson(res, 400, { ok: false, error: '图片类型与文件内容不一致' })
+      }
+      const asset = await store.putAsset(id, buf, actualType, name)
       return sendJson(res, 200, { ok: true, asset })
     } catch (err) {
       return sendJson(res, 400, { ok: false, error: err.message || String(err) })
@@ -1126,7 +1262,16 @@ async function handleApi(req, res, url) {
     const id = decodeURIComponent(assetMatch[1])
     const found = await store.getAsset(id)
     if (!found) return sendJson(res, 404, { ok: false, error: '图片不存在' })
-    res.writeHead(200, { 'Content-Type': found.meta.type || 'application/octet-stream', 'Content-Length': found.buffer.length, 'Cache-Control': 'private, max-age=31536000, immutable' })
+    const storedType = normalizeImageMime(found.meta.type || '')
+    const safeType = ASSET_MIME.has(storedType) ? storedType : 'application/octet-stream'
+    const headers = {
+      'Content-Type': safeType,
+      'Content-Length': found.buffer.length,
+      'Cache-Control': 'private, max-age=31536000, immutable',
+      'Content-Security-Policy': "default-src 'none'; sandbox"
+    }
+    if (!ASSET_MIME.has(storedType)) headers['Content-Disposition'] = 'attachment'
+    res.writeHead(200, headers)
     return res.end(found.buffer)
   }
 
@@ -1367,11 +1512,18 @@ async function handleApi(req, res, url) {
         headers: { Referer: new URL(target).origin + '/', 'User-Agent': 'Mozilla/5.0 SolutionStudio' }
       }, 12000)
       if (!res0.ok) throw new Error(`图片下载失败 HTTP ${res0.status}`)
-      const type = res0.headers.get('content-type') || 'application/octet-stream'
-      if (!type.startsWith('image/')) throw new Error('目标不是图片资源')
+      const remoteType = normalizeImageMime(res0.headers.get('content-type') || '')
+      if (!ASSET_MIME.has(remoteType)) throw new Error('仅支持 PNG / JPG / GIF / WebP 图片')
       const buf = Buffer.from(await res0.arrayBuffer())
       if (buf.length > 8 * 1024 * 1024) throw new Error('图片超过 8MB 限制')
-      res.writeHead(200, { 'Content-Type': type, 'Cache-Control': 'no-store' })
+      const actualType = sniffImageType(buf)
+      if (!actualType || !ASSET_MIME.has(actualType)) throw new Error('目标文件不是受支持的图片')
+      if (actualType !== remoteType) throw new Error('图片类型与文件内容不一致')
+      res.writeHead(200, {
+        'Content-Type': actualType,
+        'Cache-Control': 'no-store',
+        'Content-Security-Policy': "default-src 'none'; sandbox"
+      })
       return res.end(buf)
     } catch (err) {
       return sendJson(res, 502, { ok: false, error: err.message || String(err) })
@@ -1439,6 +1591,10 @@ await store.load()
 await aiBatch.load()
 
 const server = http.createServer(async (req, res) => {
+  applySecurityHeaders(res)
+  if (!isLoopbackHost(req.headers.host)) {
+    return sendJson(res, 403, { ok: false, code: 'BAD_HOST', error: '仅允许通过本机地址访问服务' })
+  }
   try {
     const url = new URL(req.url || '/', `http://${req.headers.host || HOST + ':' + PORT}`)
     if (url.pathname.startsWith('/api/')) return await handleApi(req, res, url)

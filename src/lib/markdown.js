@@ -2,8 +2,26 @@
 import MarkdownIt from 'markdown-it'
 import katex from 'katex'
 import hljs from 'highlight.js'
+import DOMPurify from 'dompurify'
 import TurndownService from 'turndown'
 import { gfm } from 'turndown-plugin-gfm'
+
+/* ---------- HTML 输出消毒：所有 Markdown / 富文本进 v-html 前统一经过这里 ---------- */
+
+const PURIFY_CONFIG = {
+  FORBID_TAGS: [
+    'script', 'iframe', 'frame', 'frameset', 'object', 'embed', 'applet', 'svg',
+    'form', 'input', 'button', 'textarea', 'select', 'option',
+    'style', 'link', 'meta', 'base', 'template', 'audio', 'video', 'source'
+  ],
+  FORBID_ATTR: ['srcdoc', 'action', 'formaction'],
+  ALLOW_DATA_ATTR: false,
+  ALLOW_UNKNOWN_PROTOCOLS: false
+}
+
+function sanitizeHtml(html) {
+  return DOMPurify.sanitize(String(html || ''), PURIFY_CONFIG)
+}
 
 /* ---------- 资源地址互转：asset://id  <->  blob URL ---------- */
 
@@ -185,14 +203,14 @@ md.renderer.rules.link_open = (tokens, idx, options, env, self) => {
  */
 export function renderMarkdown(text, opts = {}) {
   const src = assetsToUrls(text || '', opts.assetUrls || {})
-  return md.render(src)
+  return sanitizeHtml(md.render(src))
 }
 
 /**
- * 富文本场景：HTML 中的 asset://id 已替换为 blob 地址，按原样渲染
+ * 富文本场景：HTML 中的 asset://id 已替换为 blob 地址，消毒后渲染
  */
 export function renderHtmlWithAssets(html, opts = {}) {
-  return assetsToUrls(html || '', opts.assetUrls || {})
+  return sanitizeHtml(assetsToUrls(html || '', opts.assetUrls || {}))
 }
 
 /* ---------- 纯 Markdown → 富文本 HTML（供 wangEditor 编辑） ---------- */
@@ -201,7 +219,7 @@ const plainMd = new MarkdownIt({ html: false, linkify: true, breaks: true })
 
 export function mdToEditorHtml(text, opts = {}) {
   const src = assetsToUrls(text || '', opts.assetUrls || {})
-  return plainMd.render(src)
+  return sanitizeHtml(plainMd.render(src))
 }
 
 /* ---------- 富文本 HTML → Markdown ---------- */

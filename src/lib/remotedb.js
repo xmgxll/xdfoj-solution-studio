@@ -1,6 +1,7 @@
 // 本地硬盘数据库的 HTTP 客户端（数据由本地 Node 服务保存在 server/data/studio/）
 // 浏览器只做展示与缓存：清除浏览器缓存 / 换浏览器都不会丢数据。
 import { markOjExpired } from './teams'
+import { apiFetch } from './http'
 
 async function parse(res) {
   const text = await res.text()
@@ -22,7 +23,7 @@ async function parse(res) {
 }
 
 async function jsonReq(url, options = {}) {
-  const res = await fetch(url, options)
+  const res = await apiFetch(url, options)
   return parse(res)
 }
 
@@ -37,17 +38,18 @@ export async function loadState() {
 }
 
 /** 批量写入：{ problemsPut, problemsDel, solutionsPut, solutionsDel, presetsPut, presetsDel } */
-export async function batch(payload) {
+export async function batch(payload, options = {}) {
   const data = await jsonReq('/api/db/batch', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload || {})
+    body: JSON.stringify(payload || {}),
+    keepalive: !!options.keepalive
   })
   return data.result || {}
 }
 
 export const putProblem = (problem) => batch({ problemsPut: [problem] })
-export const putSolution = (solution) => batch({ solutionsPut: [solution] })
+export const putSolution = (solution, options = {}) => batch({ solutionsPut: [solution] }, options)
 export const putPreset = (preset) => batch({ presetsPut: [preset] })
 export const deletePreset = (id) => batch({ presetsDel: [id] })
 
@@ -57,7 +59,7 @@ export function assetUrl(id) {
 
 export async function uploadAsset(id, blob, type = 'image/png', name = '') {
   const qs = new URLSearchParams({ id, type: blob?.type || type || 'image/png', name: name || id })
-  const res = await fetch('/api/db/asset?' + qs.toString(), { method: 'POST', body: blob })
+  const res = await apiFetch('/api/db/asset?' + qs.toString(), { method: 'POST', body: blob })
   const data = await parse(res)
   return data.asset
 }
