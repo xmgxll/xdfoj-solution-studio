@@ -355,6 +355,7 @@ export async function savePreset(name, job) {
     blocks: JSON.parse(JSON.stringify(job.blocks || {})),
     layout: JSON.parse(JSON.stringify(job.layout || {})),
     problemIds: job.problemIds ? [...job.problemIds] : undefined,
+    codeLang: job.codeLang || 'all',
     updatedAt: nowISO()
   }
   await putPreset(toPlain(preset))

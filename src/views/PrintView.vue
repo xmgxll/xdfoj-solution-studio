@@ -132,9 +132,64 @@ function tocHtml(job, items) {
   </section>`
 }
 
+function selectedCodeLang(job) {
+  return job?.codeLang === 'cpp' || job?.codeLang === 'python' ? job.codeLang : 'all'
+}
+
+function filteredCodes(s, job) {
+  const want = selectedCodeLang(job)
+  return (s.codes || []).filter((c) => (c.code || '').trim() && (want === 'all' || normalizeLang(c.lang) === want))
+}
+
 function includedSol(job, problemId, sol) {
   const sb = job.blocks?.[problemId]?.solutions?.[sol.id]
-  return !!sb && Object.values(sb).some(Boolean)
+  if (!sb) return false
+  if (sb.idea || sb.complexity || sb.notes) return true
+  return !!sb.code && filteredCodes(sol, job).length > 0
+}
+
+/* 参考代码分页切块：超长代码按行拆成每页一块，避免跨页后没有标题栏或整块被截断 */
+const CODE_PAGE_MAX_LINES = 46
+const CODE_PAGE_CHUNK_LINES = 44
+const CODE_LINE_COLS = 86
+
+function codeLineCols(line) {
+  let cols = 0
+  for (const ch of String(line)) {
+    if (ch === '\t') cols += 4 - (cols % 4)
+    else cols += (ch.codePointAt(0) || 0) > 0x2e7f ? 2 : 1
+  }
+  return cols
+}
+
+function codeVisualLines(line) {
+  return Math.max(1, Math.ceil(codeLineCols(line) / CODE_LINE_COLS))
+}
+
+function splitCodeForPages(code) {
+  const text = String(code || '')
+  const lines = text.split(/\r?\n/)
+  const total = lines.reduce((n, line) => n + codeVisualLines(line), 0)
+  if (total <= CODE_PAGE_MAX_LINES) return [text]
+  const chunks = []
+  let cur = []
+  let curLines = 0
+  for (const line of lines) {
+    const n = codeVisualLines(line)
+    if (cur.length && curLines + n > CODE_PAGE_CHUNK_LINES) {
+      chunks.push(cur.join('\n'))
+      cur = []
+      curLines = 0
+    }
+    cur.push(line)
+    curLines += n
+  }
+  if (cur.length) chunks.push(cur.join('\n'))
+  return chunks
+}
+
+function codeLangSuffix(lang) {
+  return lang === 'cpp' ? ' · C++14' : lang === 'python' ? ' · Python 3' : ''
 }
 
 function sec(title, html) {
@@ -179,8 +234,8 @@ function problemHtml(job, p, idx, sols, assetUrls, stmtError = '') {
   if (b.hint && p.hint) out.push(sec('提示 / 数据范围', renderMarkdown(p.hint, { assetUrls })))
 
   sols.forEach(({ s, si }) => {
-    const sb = b.solutions?.[s.id]
-    if (!sb || !Object.values(sb).some(Boolean)) return
+    if (!includedSol(job, p.id, s)) return
+    const sb = b.solutions?.[s.id] || {}
     const tagHtml = (s.tags || []).slice(0, 4).map((t) => `<span>${esc(t)}</span>`).join('')
     out.push(`<div class="sol-strip"><span class="sol-badge">解法 ${si + 1}</span><span class="sol-strip-title">${esc(cleanSolTitle(s.title))}</span>${tagHtml ? `<span class="sol-strip-tags">${tagHtml}</span>` : ''}</div>`)
     let wrote = false
@@ -197,18 +252,28 @@ function problemHtml(job, p, idx, sols, assetUrls, stmtError = '') {
       wrote = true
     }
     if (sb.code) {
-      const codes = (s.codes || []).filter((c) => (c.code || '').trim())
+      const codes = filteredCodes(s, job)
       if (codes.length) {
-        const blocks = codes.map((c) => {
+        let firstLong = false
+        const blocks = []
+        codes.forEach((c, bi) => {
           const lang = normalizeLang(c.lang)
-          let body
-          try {
-            body = hljs.getLanguage(lang) ? hljs.highlight(c.code, { language: lang, ignoreIllegals: true }).value : esc(c.code)
-          } catch { body = esc(c.code) }
-          const suffix = lang === 'cpp' ? ' · C++14' : lang === 'python' ? ' · Python 3' : ''
-          return `<div class="code-wrap"><div class="code-cap"><span>参考代码</span><span class="lang">${esc(langLabel(lang) + suffix)}</span></div><pre><code class="hljs language-${esc(lang)}">${body}</code></pre></div>`
-        }).join('')
-        out.push(`<div class="p-sec"><div class="p-h">参考代码</div>${blocks}</div>`)
+          const tag = langLabel(lang) + codeLangSuffix(lang)
+          const chunks = splitCodeForPages(c.code)
+          if (bi === 0 && chunks.length > 1) firstLong = true
+          chunks.forEach((chunk, ci) => {
+            let body
+            try {
+              body = hljs.getLanguage(lang) ? hljs.highlight(chunk, { language: lang, ignoreIllegals: true }).value : esc(chunk)
+            } catch { body = esc(chunk) }
+            const cls = ['code-wrap']
+            // 超长代码：第一块由外层 code-sec-break 另起一页，后续块以及多语言里的超长块也各自另起一页
+            if (ci > 0 || (chunks.length > 1 && bi > 0)) cls.push('code-start-page')
+            const capLabel = ci === 0 ? '参考代码' : '参考代码（续）'
+            blocks.push(`<div class="${cls.join(' ')}" data-code-lang="${esc(tag)}"><div class="code-cap"><span>${capLabel}</span><span class="lang">${esc(tag)}</span></div><pre><code class="hljs language-${esc(lang)}">${body}</code></pre></div>`)
+          })
+        })
+        out.push(`<div class="p-sec code-sec${firstLong ? ' code-sec-break' : ''}">${blocks.join('')}</div>`)
         wrote = true
       }
     }
@@ -259,6 +324,44 @@ function decoratePages(pages, layout) {
   })
 }
 
+function fixCodePagination(pages) {
+  // 1) Paged.js 偶尔把代码块切在标题栏后：页底只剩「参考代码」栏，代码全在下一页。
+  //    把标题栏移到下一页的代码片段顶部，删掉空壳，避免标题与代码分离。
+  for (let i = 0; i < pages.length - 1; i++) {
+    const page = pages[i]
+    const next = pages[i + 1]
+    for (const w of Array.from(page.querySelectorAll('.code-wrap'))) {
+      if ((w.querySelector('pre')?.textContent || '').trim()) continue
+      const cap = w.querySelector('.code-cap')
+      const want = w.getAttribute('data-code-lang') || ''
+      const target = Array.from(next.querySelectorAll('.code-wrap')).find((t) => {
+        if (t.querySelector('.code-cap')) return false
+        const tag = t.getAttribute('data-code-lang') || ''
+        return !want || !tag || tag === want
+      })
+      if (cap && target) target.prepend(cap)
+      if (!cap || target) w.remove()
+    }
+    for (const sec of Array.from(page.querySelectorAll('.code-sec'))) {
+      if (!sec.querySelector('.code-wrap') && !sec.textContent.trim()) sec.remove()
+    }
+  }
+  // 2) 跨页续接的代码片段没有标题栏，补上「参考代码（续）· 语言」，每页都能看清代码归属
+  pages.forEach((pg) => {
+    pg.querySelectorAll('.code-wrap').forEach((w) => {
+      if (w.querySelector('.code-cap')) return
+      const codeEl = w.querySelector('pre code')
+      const m = (codeEl?.className || '').match(/language-([a-z0-9_+-]+)/i)
+      const lang = normalizeLang(m ? m[1] : '')
+      const tag = w.getAttribute('data-code-lang') || (langLabel(lang) + codeLangSuffix(lang))
+      const cap = document.createElement('div')
+      cap.className = 'code-cap'
+      cap.innerHTML = `<span>参考代码（续）</span><span class="lang">${esc(tag)}</span>`
+      w.prepend(cap)
+    })
+  })
+}
+
 function fillToc(pages) {
   const nodes = document.querySelectorAll('.toc-pg[data-pg-for]')
   nodes.forEach((node) => {
@@ -269,9 +372,8 @@ function fillToc(pages) {
   })
 }
 
-function countSelectedSolutions(job, problemId) {
-  const sols = job.blocks?.[problemId]?.solutions || {}
-  return Object.values(sols).filter((sb) => sb && Object.values(sb).some(Boolean)).length
+function countSelectedSolutions(job, problemId, sols) {
+  return (sols || []).filter(({ s }) => includedSol(job, problemId, s)).length
 }
 
 /* ---------------- 主流程 ---------------- */
@@ -341,15 +443,13 @@ async function run() {
     for (const it of items) for (const t of it.p.tags || []) tagCount.set(t, (tagCount.get(t) || 0) + 1)
     const tags = [...tagCount.entries()].sort((a, b) => b[1] - a[1]).slice(0, 6).map((x) => x[0])
     if (!tags.length) tags.push('题解讲义', '课堂讲义')
-    const solCount = items.reduce((n, it) => n + countSelectedSolutions(job, it.p.id), 0)
+    const solCount = items.reduce((n, it) => n + countSelectedSolutions(job, it.p.id, it.sols), 0)
     const langs = new Set()
     for (const it of items) {
       for (const { s } of it.sols) {
         const sb = job.blocks?.[it.p.id]?.solutions?.[s.id]
         if (!sb?.code) continue
-        for (const c of s.codes || []) {
-          if ((c.code || '').trim()) langs.add(normalizeLang(c.lang))
-        }
+        for (const c of filteredCodes(s, job)) langs.add(normalizeLang(c.lang))
       }
     }
     const langCount = langs.size
@@ -386,7 +486,8 @@ async function run() {
     const pages = Array.from(document.querySelectorAll('.pagedjs_pages .pagedjs_page'))
     if (!pages.length) throw new Error('分页结果为空')
 
-    // 6. 封面叠加层、页眉页脚水印、目录页码
+    // 6. 修正参考代码分页残片，补续页语言栏；再叠加封面、页眉页脚与目录页码
+    fixCodePagination(pages)
     if (layout.showCover && coverMarkup) attachCover(pages[0], coverMarkup)
     decoratePages(pages, layout)
     fillToc(pages)

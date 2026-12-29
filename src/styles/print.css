@@ -312,10 +312,12 @@ body {
 }
 
 /* 参考代码 */
-.code-wrap { margin-top: 6pt; border-radius: 8pt; overflow: hidden; background: #0F172A; }
+.code-sec-break, .code-start-page { break-before: page; }
+.code-wrap { margin-top: 6pt; border-radius: 8pt; background: #0F172A; }
 .code-cap {
   display: flex; align-items: center; justify-content: space-between;
   background: #0B1222; padding: 4.5pt 11pt;
+  border-radius: 8pt 8pt 0 0;
   color: #94A3B8; font-size: 7.8pt; font-weight: 700; letter-spacing: .4pt;
 }
 .code-cap .lang { color: #A5B4FC; }
@@ -323,7 +325,8 @@ body {
   margin: 0; padding: 8.5pt 11pt; color: #E2E8F0;
   font-family: Consolas, "JetBrains Mono", "Cascadia Code", monospace;
   font-size: 8.7pt; line-height: 1.62;
-  white-space: pre-wrap; word-break: break-word; tab-size: 4;
+  white-space: pre-wrap; word-break: break-word; overflow-wrap: anywhere; hyphens: none; tab-size: 4;
+  border-radius: 0 0 8pt 8pt;
 }
 .code-wrap code { font-family: Consolas, "JetBrains Mono", monospace; background: transparent; padding: 0; }
 

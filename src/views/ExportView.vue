@@ -4,6 +4,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { state, solutionsOf, savePreset, toast, statementOf, statementEntryOf, catalogOf, toggleSelected } from '../lib/store'
 import { loadStatement, ensureCatalog } from '../lib/api'
 import { ojAuth } from '../lib/teams'
+import { normalizeLang } from '../lib/markdown'
 import { readLS, writeLS, nowISO, diffBadgeClass } from '../lib/utils'
 import Icon from '../components/Icon.vue'
 import LayoutDialog from '../components/LayoutDialog.vue'
@@ -52,6 +53,18 @@ watch(
 
 const blocks = reactive({})
 const expanded = reactive(new Set())
+
+const CODE_LANGS = [
+  { key: 'all', label: '全部语言' },
+  { key: 'cpp', label: '全部导出 C++' },
+  { key: 'python', label: '全部导出 Python' }
+]
+const savedCodeLang = readLS('studio:exportCodeLang', 'all')
+const codeLang = ref(['all', 'cpp', 'python'].includes(savedCodeLang) ? savedCodeLang : 'all')
+const langName = (key) => (key === 'cpp' ? 'C++' : key === 'python' ? 'Python' : '')
+function solutionHasLang(s, lang) {
+  return (s.codes || []).some((c) => (c.code || '').trim() && normalizeLang(c.lang) === lang)
+}
 
 const accountName = computed(() => {
   const u = ojAuth.user || {}
@@ -231,10 +244,41 @@ const chosenCount = computed(() => {
     const b = blocks[p.id]
     if (!b) continue
     n += STMT_KEYS.filter((k) => b[k]).length
-    for (const s of solutionsOf(p.id)) n += SOL_KEYS.filter((k) => b.solutions[s.id]?.[k]).length
+    for (const s of solutionsOf(p.id)) {
+      const sb = b.solutions[s.id]
+      if (!sb) continue
+      for (const k of SOL_KEYS) {
+        if (!sb[k]) continue
+        if (k === 'code' && codeLang.value !== 'all' && !solutionHasLang(s, codeLang.value)) continue
+        n++
+      }
+    }
   }
   return n
 })
+
+function setCodeLang(lang) {
+  if (!CODE_LANGS.some((x) => x.key === lang)) return
+  codeLang.value = lang
+  writeLS('studio:exportCodeLang', lang)
+  if (lang === 'all') return
+  let total = 0
+  let missing = 0
+  for (const p of selectedProblems.value) {
+    ensureProblemBlocks(p)
+    for (const s of solutionsOf(p.id)) {
+      const sb = blocks[p.id]?.solutions?.[s.id]
+      if (!sb) continue
+      sb.code = true
+      total++
+      if (!solutionHasLang(s, lang)) missing++
+    }
+  }
+  const name = langName(lang)
+  if (!total) toast(`已切到 ${name}，选题暂无题解`)
+  else if (missing) toast(`已统一导出 ${name} 参考代码，${missing} 个解法没有 ${name} 代码`)
+  else toast(`已统一导出 ${name} 参考代码`)
+}
 
 /* ---------- 模板 / 预设 ---------- */
 
@@ -294,6 +338,7 @@ function applyPreset(preset) {
       setFlagsForProblem(p.id, TEMPLATES[template.value]?.flags || TEMPLATES.student.flags)
     }
   }
+  codeLang.value = ['all', 'cpp', 'python'].includes(preset.codeLang) ? preset.codeLang : 'all'
   template.value = 'preset:' + preset.id
   toast(`已应用预设「${preset.name}」`)
 }
@@ -346,6 +391,7 @@ function buildJob() {
       watermark: layout.watermark, headerText: layout.headerText,
       showCover: !!layout.showCover, showToc: !!layout.showToc, showLinks: !!layout.showLinks
     },
+    codeLang: codeLang.value,
     template: template.value
   }
 }
@@ -368,6 +414,7 @@ function refreshPreview() {
     lectureTitle: layout.lectureTitle, subtitle: layout.subtitle, teacher: layout.teacher, date: layout.date,
     watermark: layout.watermark, headerText: layout.headerText, showCover: !!layout.showCover, showToc: !!layout.showToc, showLinks: !!layout.showLinks
   })
+  writeLS('studio:exportCodeLang', codeLang.value)
   previewing.value = true
   previewReady.value = false
   pageCount.value = 0
@@ -387,7 +434,7 @@ function schedulePreview() {
   }, 650)
 }
 
-watch([blocks, layout, template], () => schedulePreview(), { deep: true })
+watch([blocks, layout, template, codeLang], () => schedulePreview(), { deep: true })
 
 function onMessage(e) {
   if (e.origin !== window.location.origin) return
@@ -513,18 +560,34 @@ onBeforeUnmount(() => {
         </div>
 
         <div class="tree-controls">
-          <div class="field" style="min-width: 0">
-            <label>默认模板</label>
-            <select class="select" :value="template" @change="onTemplateChange">
-              <option value="student">学生版（{{ TEMPLATES.student.desc }}）</option>
-              <option value="full">完整版（{{ TEMPLATES.full.desc }}）</option>
-              <option value="ideaOnly">仅题解（{{ TEMPLATES.ideaOnly.desc }}）</option>
-              <optgroup v-if="state.presets.length" label="我的预设">
-                <option v-for="p in state.presets" :key="p.id" :value="'preset:' + p.id">{{ p.name }}</option>
-              </optgroup>
-            </select>
+          <div class="tree-controls-row">
+            <div class="field" style="min-width: 0">
+              <label>默认模板</label>
+              <select class="select" :value="template" @change="onTemplateChange">
+                <option value="student">学生版（{{ TEMPLATES.student.desc }}）</option>
+                <option value="full">完整版（{{ TEMPLATES.full.desc }}）</option>
+                <option value="ideaOnly">仅题解（{{ TEMPLATES.ideaOnly.desc }}）</option>
+                <optgroup v-if="state.presets.length" label="我的预设">
+                  <option v-for="p in state.presets" :key="p.id" :value="'preset:' + p.id">{{ p.name }}</option>
+                </optgroup>
+              </select>
+            </div>
+            <button class="btn layout-btn" type="button" @click="showLayout = true"><Icon name="layout" :size="15" /> 封面与版式</button>
           </div>
-          <button class="btn layout-btn" type="button" @click="showLayout = true"><Icon name="layout" :size="15" /> 封面与版式</button>
+          <div class="code-lang-row" title="选一个语言：勾选全部解法的参考代码，只导出该语言">
+            <span class="code-lang-label">参考代码</span>
+            <div class="lang-seg" role="group" aria-label="统一导出的参考代码语言">
+              <button
+                v-for="opt in CODE_LANGS"
+                :key="opt.key"
+                class="lang-seg-btn"
+                :class="{ on: codeLang === opt.key }"
+                type="button"
+                :aria-pressed="codeLang === opt.key"
+                @click="setCodeLang(opt.key)"
+              >{{ opt.label }}</button>
+            </div>
+          </div>
         </div>
 
         <div class="tree-body">
@@ -568,7 +631,11 @@ onBeforeUnmount(() => {
                       <Icon v-if="solAllOn(p.id, s.id)" name="check" /><Icon v-else-if="solPartial(p.id, s.id)" name="minus" />
                     </button>
                     <span class="sol-name ellipsis" :title="s.title">{{ cleanSolTitle(s.title) }}</span>
-                    <span class="badge b-gray sol-badge">{{ (s.codes || []).map((c) => c.lang === 'python' ? 'Python' : 'C++').join(' / ') || '未填代码' }}</span>
+                    <span
+                      class="badge b-gray sol-badge"
+                      :class="{ dim: codeLang !== 'all' && !solutionHasLang(s, codeLang) }"
+                      :title="codeLang !== 'all' && !solutionHasLang(s, codeLang) ? `没有 ${langName(codeLang)} 代码，导出时会跳过该解法的参考代码` : ''"
+                    >{{ (s.codes || []).map((c) => normalizeLang(c.lang) === 'python' ? 'Python' : 'C++').join(' / ') || '未填代码' }}</span>
                   </div>
                   <div v-for="k in SOL_KEYS" :key="k" class="leaf">
                     <button class="ck sm" :class="{ on: blocks[p.id]?.solutions?.[s.id]?.[k] }" type="button" @click="toggleSolLeaf(p.id, s.id, k)">
@@ -664,8 +731,16 @@ onBeforeUnmount(() => {
 .tree-tools { padding-top: 2px; white-space: nowrap; }
 .link-btn { border: 0; background: transparent; padding: 0; color: var(--primary); font-weight: 700; font-size: 12.5px; }
 .link-btn:hover { text-decoration: underline; }
-.tree-controls { display: flex; align-items: flex-end; gap: 10px; padding: 4px 18px 14px; border-bottom: 1px solid var(--line-2); flex: none; }
+.tree-controls { display: flex; flex-direction: column; gap: 10px; padding: 4px 18px 14px; border-bottom: 1px solid var(--line-2); flex: none; }
+.tree-controls-row { display: flex; align-items: flex-end; gap: 10px; }
 .layout-btn { height: 38px; flex: none; }
+.code-lang-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.code-lang-label { font-size: 12px; font-weight: 700; color: var(--ink-2); white-space: nowrap; }
+.lang-seg { display: inline-flex; align-items: center; gap: 2px; padding: 3px; border-radius: 9px; background: #EEF2FB; flex-wrap: wrap; }
+.lang-seg-btn { height: 28px; padding: 0 10px; border: 0; border-radius: 7px; background: transparent; color: var(--ink-2); font-size: 12px; font-weight: 600; white-space: nowrap; cursor: pointer; transition: background .15s, color .15s; }
+.lang-seg-btn:hover { background: #E2E9F8; color: var(--ink); }
+.lang-seg-btn.on { background: var(--primary); color: #fff; font-weight: 700; }
+.lang-seg-btn:focus-visible { outline: 2px solid rgba(61, 99, 245, .35); outline-offset: 1px; }
 .tree-body { flex: 1 1 auto; min-height: 180px; padding: 10px 12px 8px; overflow-y: auto; overscroll-behavior: contain; display: flex; flex-direction: column; gap: 8px; }
 
 .tree-prob { flex: none; border: 1px solid var(--line); border-radius: 13px; background: #fff; overflow: hidden; transition: border-color .15s; }
@@ -692,6 +767,7 @@ onBeforeUnmount(() => {
 .sol-head-row { display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 6px; margin: 2px -6px 2px -6px; background: var(--primary-50); border-radius: 8px; }
 .sol-name { font-size: 12.5px; font-weight: 700; color: var(--primary); flex: 1; min-width: 0; }
 .sol-badge { height: 21px; font-size: 11px; padding: 0 7px; background: #fff; color: var(--ink-2); }
+.sol-badge.dim { opacity: .45; }
 .no-sol { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--ink-3); padding: 4px 0 2px 54px; }
 
 .tree-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 11px 18px; border-top: 1px solid var(--line-2); background: #FAFBFD; font-size: 12.5px; color: var(--ink-2); flex-wrap: wrap; flex: none; }
