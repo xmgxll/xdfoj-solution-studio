@@ -1,0 +1,608 @@
+// AI 通道、风格模板与提示词构建
+import fsp from 'node:fs/promises'
+import path from 'node:path'
+import { spawn } from 'node:child_process'
+
+export const COST_TIERS = [
+  { value: 'free', label: '免费', rank: 0 },
+  { value: 'low', label: '低价', rank: 1 },
+  { value: 'standard', label: '标准', rank: 2 },
+  { value: 'high', label: '高价', rank: 3 }
+]
+const COST_RANK = Object.fromEntries(COST_TIERS.map((x) => [x.value, x.rank]))
+
+export const DEFAULT_CPP_EXAMPLE = `#include<bits/stdc++.h>
+using namespace std;
+bool f[30]; // f[i]-第i只蚂蚁的方向，向右走为1，向左走为0
+int main(){
+int n1,n2,t; // n1-第一队蚂蚁数量，n2-第二队蚂蚁数量，t-经过的秒数
+string s,s1,s2; // s-模拟队列的当前排列，s1-第一队输入顺序，s2-第二队输入顺序
+cin>>n1>>n2>>s1>>s2>>t; // 读入两队数量、两队排列顺序和秒数T
+reverse(s1.begin(),s1.end()); // 第一队从左边过来，反转后与观察者视角一致
+s=s1+s2; // 把两队拼成一整排，按从左到右的顺序存放
+for(int i=0;i<n1;i++) f[i]=1; // 第一队蚂蚁都向右走，标记方向为1
+
+for(int i=0;i<t;i++){ // 模拟经过t秒
+bool w[27]={0}; // w[j]-第j只蚂蚁这一秒是否已经交换过，防止重复交换
+for(int j=0;j<n1+n2-1;j++){ // 从左到右扫描相邻的一对蚂蚁
+if(f[j]==1&&f[j+1]==0&&!w[j]&&!w[j+1]){ // 左边朝右、右边朝左且本秒都未交换过
+swap(s[j],s[j+1]); // 两只蚂蚁互相跳过，交换位置
+swap(f[j],f[j+1]); // 两只蚂蚁的方向也跟着一起交换
+w[j]=w[j+1]=1; // 标记这两只蚂蚁本秒已经交换过
+}
+}
+}
+cout<<s; // 输出T秒后蚂蚁的排列顺序
+
+return 0;
+}`
+
+export function defaultStyle() {
+  return {
+    id: 'cpp14-standard',
+    name: 'C++14 课堂题解风格',
+    cppRules: [
+      '使用 C++14 标准，不使用 C++17 及以上语法',
+      '头文件固定写 #include<bits/stdc++.h>，下一行 using namespace std;',
+      '紧凑写法：运算符两侧、逗号后、关键字后不额外加空格，例如 for(int i=0;i<n;i++){、if(a==b){',
+      '变量按类型成组声明在同一行，例如 int n1,n2,t;',
+      '全局数组/状态数组单独声明并说明含义',
+      '主函数写成 int main(){，return 0; 前留一个空行',
+      '排序比较器写成独立 cmp 函数，不使用匿名 lambda',
+      '不写调试输出、占位代码、TODO'
+    ],
+    pythonRules: [
+      '使用 Python 3 标准写法，不依赖第三方库',
+      '输入使用 sys.stdin.read().split() 或 input()，输出使用 print',
+      '变量命名简洁清晰，函数入口使用 def main(): 和 if __name__ == "__main__":',
+      '不写调试输出、占位代码、TODO'
+    ],
+    commentRules: [
+      '所有注释使用中文',
+      '变量声明行尾注释说明每个变量含义，格式如 // n-变量含义',
+      '关键语句行尾用简短注释说明这一步在做什么',
+      '全局数组/状态数组的行尾注释写清下标含义',
+      '简单重复的语句可省略注释，不写重复题面或废话注释',
+      'Python 与 C++ 使用同一套中文注释风格'
+    ],
+    forbidden: [
+      'Markdown 代码围栏',
+      'C++17 及以上语法（if constexpr、auto [a,b]、std::optional、std::string_view 等）',
+      'TODO、占位代码、未完成标记',
+      'cout/print 调试信息'
+    ],
+    cppExample: DEFAULT_CPP_EXAMPLE,
+    pythonExample: ''
+  }
+}
+
+function uid(prefix) {
+  return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`
+}
+function str(v) { return String(v ?? '').trim() }
+function strList(v) {
+  if (Array.isArray(v)) return v.map((x) => str(x)).filter(Boolean)
+  if (typeof v === 'string') return v.split(/\r?\n/).map((x) => x.replace(/^[-*•]\s*/, '').trim()).filter(Boolean)
+  return []
+}
+function normalizeTier(v) { return COST_RANK[v] !== undefined ? v : 'low' }
+function normalizeArgs(v) {
+  if (Array.isArray(v)) return v.map((x) => String(x ?? '')).filter((x) => x !== '')
+  if (typeof v === 'string') return v.split(/\r?\n/).map((x) => x.trim()).filter(Boolean)
+  return []
+}
+function normalizeProvider(p = {}) {
+  const type = p.type === 'cli' ? 'cli' : 'api'
+  return {
+    id: str(p.id) || uid('prov'),
+    name: str(p.name) || (type === 'cli' ? 'CLI 通道' : 'API 通道'),
+    type,
+    enabled: p.enabled !== false,
+    costTier: normalizeTier(p.costTier),
+    timeoutSec: Math.min(600, Math.max(10, Number(p.timeoutSec) || 120)),
+    baseUrl: str(p.baseUrl),
+    model: str(p.model),
+    apiKey: str(p.apiKey),
+    maxTokens: Math.min(16384, Math.max(512, Number(p.maxTokens) || 6144)),
+    command: str(p.command),
+    args: normalizeArgs(p.args),
+    promptMode: p.promptMode === 'arg' ? 'arg' : 'stdin',
+    cwd: str(p.cwd),
+    shell: p.shell === true
+  }
+}
+
+function normalizeStyle(s = {}) {
+  return {
+    id: str(s.id) || uid('style'),
+    name: str(s.name) || '默认风格',
+    cppRules: strList(s.cppRules),
+    pythonRules: strList(s.pythonRules),
+    commentRules: strList(s.commentRules),
+    forbidden: strList(s.forbidden),
+    cppExample: String(s.cppExample ?? '').replace(/\r\n/g, '\n').trimEnd(),
+    pythonExample: String(s.pythonExample ?? '').replace(/\r\n/g, '\n').trimEnd()
+  }
+}
+
+function maskKey(key) {
+  const s = String(key || '')
+  if (!s) return ''
+  if (s.length <= 8) return '••••' + s.slice(-2)
+  return '••••' + s.slice(-4)
+}
+function publicProvider(p) {
+  const { apiKey, ...rest } = p
+  return { ...rest, apiKey: '', hasApiKey: !!apiKey, apiKeyHint: maskKey(apiKey) }
+}
+function pickText(v) {
+  if (v === null || v === undefined) return ''
+  if (typeof v === 'string') return v
+  if (typeof v === 'number') return String(v)
+  if (Array.isArray(v)) return v.map(pickText).join('\n')
+  if (typeof v === 'object') return pickText(v.text ?? v.content ?? v.html ?? v.value ?? '')
+  return String(v)
+}
+function decodeEntities(s) {
+  return String(s)
+    .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'").replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&')
+}
+function parseExamplesHtml(raw) {
+  if (typeof raw !== 'string' || !raw.trim()) return []
+  const out = []
+  const re = /<input>([\s\S]*?)<\/input>\s*<output>([\s\S]*?)<\/output>/gi
+  let m
+  while ((m = re.exec(raw))) {
+    out.push({ input: decodeEntities(m[1]).replace(/^\n+|\n+$/g, ''), output: decodeEntities(m[2]).replace(/^\n+|\n+$/g, '') })
+  }
+  return out
+}
+function normalizeSamples(data) {
+  let list = data?.sampleList || data?.samples || data?.sample || data?.problem?.sampleList || data?.problem?.samples
+  const ex = data?.examples ?? data?.problem?.examples
+  if (typeof ex === 'string' && ex.trim()) {
+    const parsed = parseExamplesHtml(ex)
+    if (parsed.length) return parsed
+  }
+  if (data?.problem?.sampleInput !== undefined || data?.problem?.sampleOutput !== undefined) {
+    list = [{ input: data.problem.sampleInput, output: data.problem.sampleOutput }]
+  }
+  if (!Array.isArray(list)) return []
+  if (list.length && typeof list[0] === 'string') {
+    const parsed = parseExamplesHtml(list.join('\n'))
+    if (parsed.length) return parsed
+  }
+  return list.map((s) => ({
+    input: pickText(s?.input ?? s?.in ?? s?.stdin ?? s?.sampleInput ?? ''),
+    output: pickText(s?.output ?? s?.out ?? s?.stdout ?? s?.sampleOutput ?? '')
+  })).filter((s) => s.input || s.output)
+}
+
+/** 把 /get-problem-detail 原始返回整理成题面（含可用语言列表） */
+export function normalizeOjProblemData(data, fallbackId = '') {
+  const d = data || {}
+  const p = d.problem || d
+  const tags = Array.isArray(d.tags) ? d.tags : (Array.isArray(p.tags) ? p.tags : [])
+  const diffMap = { 0: '语法入门', 1: 'CSP-J-', 2: 'CSP-J', 3: 'CSP-J+', 4: 'CSP-S', 5: '省选', 6: 'NOI/NOI+' }
+  const rawDiff = p.difficultyName || p.difficultyLabel || p.difficulty
+  const difficulty = rawDiff === undefined || rawDiff === null || rawDiff === ''
+    ? ''
+    : (diffMap[String(rawDiff)] || pickText(rawDiff))
+  return {
+    id: p.id,
+    ojId: str(p.problemId || fallbackId),
+    title: pickText(p.title),
+    difficulty,
+    timeLimit: p.timeLimit ? `${p.timeLimit} ms` : '',
+    memoryLimit: p.memoryLimit ? `${p.memoryLimit} MB` : '',
+    tags: tags.map((t) => typeof t === 'string' ? t : pickText(t?.name || t?.tagName || t)).filter(Boolean),
+    description: pickText(p.description || p.content || p.statement),
+    input: pickText(p.input || p.inputDescription || p.inputDesc || p.inputFormat),
+    output: pickText(p.output || p.outputDescription || p.outputDesc || p.outputFormat),
+    samples: normalizeSamples(d),
+    hint: pickText(p.hint || p.tip || p.hintContent || p.sampleExplain),
+    languages: Array.isArray(d.languages) ? d.languages.map(String) : []
+  }
+}
+
+export function createAiSettings({ dataDir, rootDir = process.cwd() }) {
+  const configFile = path.join(dataDir, 'ai-config.json')
+  const stylesFile = path.join(dataDir, 'ai-styles.json')
+
+  async function readJson(file, fallback) {
+    try { return JSON.parse(await fsp.readFile(file, 'utf8')) } catch { return fallback }
+  }
+  async function writeJson(file, value) {
+    await fsp.mkdir(path.dirname(file), { recursive: true })
+    const tmp = file + '.tmp'
+    await fsp.writeFile(tmp, JSON.stringify(value, null, 2), 'utf8')
+    await fsp.rename(tmp, file)
+  }
+  async function loadRaw() {
+    const cfg = await readJson(configFile, null)
+    let providers = Array.isArray(cfg?.providers) ? cfg.providers.map(normalizeProvider) : []
+    const st = await readJson(stylesFile, null)
+    let styles = Array.isArray(st?.styles) ? st.styles.map(normalizeStyle) : null
+    if (!styles || !styles.length) styles = [defaultStyle()]
+    return { providers, styles }
+  }
+  async function saveRaw({ providers, styles }) {
+    await writeJson(configFile, { providers: providers.map(normalizeProvider) })
+    await writeJson(stylesFile, { styles: styles.map(normalizeStyle) })
+  }
+  async function getPublic() {
+    const { providers, styles } = await loadRaw()
+    return {
+      providers: providers.map(publicProvider),
+      styles,
+      costTiers: COST_TIERS.map(({ value, label }) => ({ value, label }))
+    }
+  }
+  async function saveSettings({ providers, styles } = {}) {
+    const cur = await loadRaw()
+    let nextProviders = cur.providers
+    if (Array.isArray(providers)) {
+      const oldById = new Map(cur.providers.map((p) => [p.id, p]))
+      nextProviders = providers.map((rawP) => {
+        const p = normalizeProvider(rawP)
+        const old = oldById.get(p.id)
+        const incoming = rawP?.apiKey
+        if (!incoming && old?.apiKey && rawP?.clearApiKey !== true) p.apiKey = old.apiKey
+        if (rawP?.clearApiKey === true) p.apiKey = ''
+        return p
+      })
+    }
+    const nextStyles = Array.isArray(styles) && styles.length ? styles.map(normalizeStyle) : cur.styles
+    await saveRaw({ providers: nextProviders, styles: nextStyles })
+    return getPublic()
+  }
+  async function resolveProvider(rawP) {
+    const p = normalizeProvider(rawP)
+    if (!p.apiKey && p.id) {
+      const cur = await loadRaw()
+      const old = cur.providers.find((x) => x.id === p.id)
+      if (old?.apiKey) p.apiKey = old.apiKey
+    }
+    return p
+  }
+  async function providersFor(mode = 'auto') {
+    const { providers } = await loadRaw()
+    let list = providers.filter((p) => p.enabled)
+    if (mode && mode !== 'auto') {
+      const one = list.find((p) => p.id === mode)
+      if (!one) throw new Error('所选 AI 通道不存在或未启用')
+      return [one]
+    }
+    list = [...list].sort((a, b) => (COST_RANK[a.costTier] ?? 9) - (COST_RANK[b.costTier] ?? 9))
+    if (!list.length) throw new Error('还没有可用的 AI 通道，请先到「通道与风格」添加并启用')
+    return list
+  }
+
+  async function callApiProvider(p, messages) {
+    if (!p.baseUrl) throw new Error(`通道「${p.name}」未填写接口地址`)
+    if (!p.model) throw new Error(`通道「${p.name}」未填写模型名`)
+    if (!p.apiKey) throw new Error(`通道「${p.name}」未填写 API Key`)
+    const base = p.baseUrl.replace(/\/+$/, '')
+    const url = /\/chat\/completions$/.test(base) ? base : `${base}/chat/completions`
+    const body = { model: p.model, messages, temperature: 0.2, stream: false }
+    if (p.maxTokens) body.max_tokens = p.maxTokens
+    const ctrl = new AbortController()
+    const timer = setTimeout(() => ctrl.abort(), p.timeoutSec * 1000)
+    try {
+      const r = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${p.apiKey}` },
+        body: JSON.stringify(body),
+        signal: ctrl.signal
+      })
+      const text = await r.text()
+      let json = null
+      try { json = JSON.parse(text) } catch { /* ignore */ }
+      if (!r.ok) {
+        const msg = json?.error?.message || json?.message || json?.msg || text.slice(0, 180)
+        throw new Error(`API 返回 HTTP ${r.status}${msg ? '：' + msg : ''}`)
+      }
+      if (!json) throw new Error('API 返回的不是 JSON')
+      const content = json.choices?.[0]?.message?.content ?? json.choices?.[0]?.text ?? ''
+      const out = Array.isArray(content) ? content.map((x) => typeof x === 'string' ? x : x?.text || '').join('') : String(content || '')
+      if (!out.trim()) throw new Error('API 返回内容为空')
+      return out
+    } catch (e) {
+      if (e.name === 'AbortError') throw new Error(`请求超时（${p.timeoutSec} 秒）`)
+      if (/fetch failed|ECONNREFUSED|ENOTFOUND|ETIMEDOUT/i.test(String(e.message || ''))) {
+        throw new Error(`无法连接接口地址 ${p.baseUrl}`)
+      }
+      throw e
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+
+  function callCliProvider(p, messages) {
+    if (!p.command) return Promise.reject(new Error(`通道「${p.name}」未填写 CLI 命令`))
+    const prompt = messages.map((m) => `【${m.role === 'system' ? '系统指令' : '用户输入'}】\n${m.content}`).join('\n\n')
+    let args = [...(p.args || [])]
+    let stdinText = prompt
+    const hasPromptPlaceholder = args.some((a) => a.includes('{prompt}'))
+    if (hasPromptPlaceholder) {
+      args = args.map((a) => a.replaceAll('{prompt}', prompt))
+      stdinText = ''
+    } else if (p.promptMode === 'arg') {
+      args.push(prompt)
+      stdinText = ''
+    }
+    return new Promise((resolve, reject) => {
+      let child
+      try {
+        const shell = p.shell === true || (process.platform === 'win32' && /\.(cmd|bat)$/i.test(p.command))
+        child = spawn(p.command, args, { cwd: p.cwd || rootDir, env: process.env, shell, windowsHide: true })
+      } catch (e) { return reject(e) }
+      let stdout = '', stderr = '', settled = false
+      const finish = (err, val) => {
+        if (settled) return
+        settled = true
+        clearTimeout(timer)
+        if (err) reject(err)
+        else resolve(val)
+      }
+      const timer = setTimeout(() => {
+        try { child.kill() } catch { /* ignore */ }
+        finish(new Error(`CLI 超时（${p.timeoutSec} 秒）`))
+      }, p.timeoutSec * 1000)
+      child.stdout.on('data', (d) => { stdout += d.toString('utf8'); if (stdout.length > 2 * 1024 * 1024) try { child.kill() } catch {} })
+      child.stderr.on('data', (d) => { stderr += d.toString('utf8'); if (stderr.length > 200000) stderr = stderr.slice(-200000) })
+      child.on('error', (e) => finish(new Error(`CLI 启动失败：${e.message}`)))
+      child.on('close', (code) => {
+        if (code !== 0 && !stdout.trim()) {
+          finish(new Error(`CLI 退出码 ${code}${stderr.trim() ? '：' + stderr.trim().slice(-300) : ''}`))
+        } else if (!stdout.trim()) {
+          finish(new Error(`CLI 没有输出内容${stderr.trim() ? '：' + stderr.trim().slice(-200) : ''}`))
+        } else {
+          finish(null, stdout)
+        }
+      })
+      if (stdinText) {
+        try { child.stdin.write(stdinText); child.stdin.end() } catch { /* ignore */ }
+      } else {
+        try { child.stdin.end() } catch { /* ignore */ }
+      }
+    })
+  }
+
+  async function callProvider(provider, messages) {
+    if (provider.type === 'cli') return callCliProvider(provider, messages)
+    return callApiProvider(provider, messages)
+  }
+
+  async function callWithFallback(mode, messages) {
+    const list = await providersFor(mode)
+    let lastErr = null
+    for (const p of list) {
+      try {
+        const text = await callProvider(p, messages)
+        return { text, provider: p }
+      } catch (e) {
+        lastErr = e
+      }
+    }
+    throw lastErr || new Error('没有可用的 AI 通道')
+  }
+
+  async function testProvider(input) {
+    const p = await resolveProvider(input)
+    const started = Date.now()
+    const text = await callProvider(p, [
+      { role: 'system', content: '你是接口连通性测试，只回复 JSON：{"ok":true}' },
+      { role: 'user', content: '请回复 {"ok":true}' }
+    ])
+    return { ok: true, ms: Date.now() - started, sample: String(text).trim().slice(0, 160), provider: publicProvider(p) }
+  }
+
+  return { loadRaw, getPublic, saveSettings, resolveProvider, providersFor, callProvider, callWithFallback, testProvider, dataDir }
+}
+
+/* ---------------- JSON 解析、提示词、风格检查 ---------------- */
+
+function stripAnsi(s) { return String(s || '').replace(/\x1b\[[0-9;]*m/g, '') }
+function findJsonObject(text) {
+  const raw = stripAnsi(text)
+  const fenced = [...raw.matchAll(/```(?:json)?\s*([\s\S]*?)```/gi)].map((m) => m[1].trim())
+  for (const block of fenced) {
+    try { const o = JSON.parse(block); if (o && typeof o === 'object') return o } catch { /* try next */ }
+  }
+  const trimmed = raw.trim()
+  try { const o = JSON.parse(trimmed); if (o && typeof o === 'object') return o } catch { /* scan */ }
+  for (let start = raw.indexOf('{'); start >= 0; start = raw.indexOf('{', start + 1)) {
+    let depth = 0, inStr = false, esc = false
+    for (let i = start; i < raw.length; i++) {
+      const ch = raw[i]
+      if (inStr) {
+        if (esc) esc = false
+        else if (ch === '\\') esc = true
+        else if (ch === '"') inStr = false
+        continue
+      }
+      if (ch === '"') { inStr = true; continue }
+      if (ch === '{') depth++
+      else if (ch === '}') {
+        depth--
+        if (depth === 0) {
+          const candidate = raw.slice(start, i + 1)
+          try {
+            const o = JSON.parse(candidate)
+            if (o && typeof o === 'object' && (o.codes || o.ideaMd || o.title)) return o
+          } catch { /* try next brace */ }
+          break
+        }
+      }
+    }
+  }
+  return null
+}
+function cleanCode(v) {
+  let s = String(v ?? '').replace(/\r\n?/g, '\n')
+  s = s.replace(/^\s*```[a-zA-Z0-9+#-]*\s*\n?/, '').replace(/\n?\s*```\s*$/, '')
+  return s.split('\n').map((line) => line.replace(/[ \t]+$/g, '')).join('\n').replace(/^\n+|\n+$/g, '')
+}
+function codeKey(lang, value) {
+  const k = str(lang).toLowerCase()
+  if (k.includes('python') || k === 'py' || k === 'py3') return 'python'
+  if (k.includes('c') || k.includes('cpp')) return 'cpp'
+  return k
+}
+function normalizeDraftObject(obj, languages) {
+  if (!obj || typeof obj !== 'object') throw new Error('AI 返回的不是 JSON 对象')
+  const codes = { cpp: '', python: '' }
+  if (Array.isArray(obj.codes)) {
+    for (const c of obj.codes) {
+      const key = codeKey(c?.lang || c?.language, c)
+      if (key === 'cpp' || key === 'python') codes[key] = cleanCode(c?.code || c?.content || '')
+    }
+  } else if (obj.codes && typeof obj.codes === 'object') {
+    for (const [k, v] of Object.entries(obj.codes)) {
+      const key = codeKey(k, v)
+      if (key === 'cpp' || key === 'python') codes[key] = cleanCode(typeof v === 'string' ? v : (v?.code || v?.content || ''))
+    }
+  }
+  if (obj.cpp || obj.cppCode || obj.codeCpp) codes.cpp = codes.cpp || cleanCode(obj.cpp || obj.cppCode || obj.codeCpp)
+  if (obj.python || obj.pythonCode || obj.codePython) codes.python = codes.python || cleanCode(obj.python || obj.pythonCode || obj.codePython)
+  const langList = (languages && languages.length ? languages : ['cpp', 'python'])
+  for (const l of langList) {
+    if (!codes[l]) throw new Error(`AI 返回缺少 ${l === 'cpp' ? 'C++14' : 'Python 3'} 代码（可能输出被截断，建议调大 maxTokens 或换模型）`)
+  }
+  const tags = Array.isArray(obj.tags) ? obj.tags.map((x) => str(x)).filter(Boolean) : strList(obj.tags)
+  return {
+    title: str(obj.title) || 'AI 题解',
+    tags,
+    ideaMd: String(obj.ideaMd ?? obj.idea ?? obj.thinking ?? '').trim(),
+    timeComplexity: str(obj.timeComplexity ?? obj.time ?? ''),
+    spaceComplexity: str(obj.spaceComplexity ?? obj.space ?? ''),
+    notes: str(obj.notes ?? obj.note ?? ''),
+    codes: langList.map((l) => ({ lang: l, code: codes[l] }))
+  }
+}
+export function parseDraftText(text, languages) {
+  const obj = findJsonObject(text)
+  if (!obj) throw new Error('无法从 AI 输出中解析 JSON，模型可能没有按格式返回')
+  return normalizeDraftObject(obj, languages)
+}
+
+function bulletList(list) {
+  return (list || []).length ? list.map((x) => `- ${x}`).join('\n') : '- 无特别要求'
+}
+export function buildMessages({ problem, style, languages = ['cpp', 'python'], repair = null }) {
+  const langNames = languages.map((l) => l === 'cpp' ? 'C++14' : l === 'python' ? 'Python 3' : l).join(' 和 ')
+  const sys = `你是一位信息学竞赛教练，负责为新东方 OJ 编写课堂题解。请根据题目和以下风格标准生成一份完整题解。
+
+【C++14 代码规范】
+${bulletList(style.cppRules)}
+
+【Python 3 代码规范】
+${bulletList(style.pythonRules)}
+
+【注释规范（C++ 与 Python 都遵守）】
+${bulletList(style.commentRules)}
+
+【禁止事项】
+${bulletList(style.forbidden)}
+
+【C++14 标准风格示例】
+${style.cppExample || '（无示例）'}
+${style.pythonExample ? `\n【Python 3 标准风格示例】\n${style.pythonExample}` : ''}
+
+【输出要求】
+必须只输出一个合法 JSON 对象，不要 Markdown 代码围栏，不要任何解释文字。格式如下：
+{"title":"简短题解名称","tags":["算法标签"],"ideaMd":"Markdown 格式的解题思路，分步骤说明","timeComplexity":"O(...)","spaceComplexity":"O(...)","notes":"易错点或老师备注","codes":{"cpp":"完整 C++14 代码","python":"完整 Python 3 代码"}}
+本次需要生成的语言：${langNames}。不需要的语言可以给空字符串，但需要的语言代码必须完整、可直接编译运行并通过题目。
+代码必须严格遵守上面的代码风格与注释规范，C++ 必须使用 C++14 标准。`
+  const samples = (problem.samples || []).slice(0, 5).map((s, i) => `样例 ${i + 1} 输入：\n${s.input}\n样例 ${i + 1} 输出：\n${s.output}`).join('\n\n')
+  let user = `【题目】${problem.ojId || ''} ${problem.title || ''}
+【难度】${problem.difficulty || '未标注'}
+【标签】${(problem.tags || []).join('、') || '无'}
+【时间限制】${problem.timeLimit || '未知'}
+【内存限制】${problem.memoryLimit || '未知'}
+
+【题目描述】
+${problem.description || '（无）'}
+
+【输入格式】
+${problem.input || '（无）'}
+
+【输出格式】
+${problem.output || '（无）'}
+
+${samples ? '【样例】\n' + samples : ''}
+
+【提示】
+${problem.hint || '（无）'}
+
+请生成整道题的题解包，包含解题思路、复杂度、易错点和 ${langNames} 参考代码。`
+  if (repair) {
+    const failed = Object.entries(repair.verification || {}).filter(([, v]) => v && !v.accepted)
+      .map(([l, v]) => `- ${l === 'cpp' ? 'C++14' : 'Python 3'}：${v.verdict} ${v.verdictLabel || ''}${v.detail ? '（' + v.detail + '）' : ''}`).join('\n')
+    let prevDraft = ''
+    if (repair.draft) {
+      const codes = Object.fromEntries((repair.draft.codes || []).map((c) => [c.lang, c.code]))
+      prevDraft = JSON.stringify({
+        title: repair.draft.title || '',
+        tags: repair.draft.tags || [],
+        ideaMd: repair.draft.ideaMd || '',
+        timeComplexity: repair.draft.timeComplexity || '',
+        spaceComplexity: repair.draft.spaceComplexity || '',
+        notes: repair.draft.notes || '',
+        codes
+      }, null, 2)
+    }
+    user += `
+
+【上一次生成的题解 JSON】
+${prevDraft || '（无）'}
+
+【OJ 判题反馈】
+上一次生成的代码在 XDFOJ 提交后未通过：
+${failed || '- 未通过'}
+${repair.feedback ? '错误信息：' + repair.feedback : ''}
+请根据判题反馈修正未通过的代码，已通过的代码必须保持原样，不要改动已通过的语言。仍然只输出完整 JSON，遵守同样的代码和注释风格规范。`
+  }
+  return [
+    { role: 'system', content: sys },
+    { role: 'user', content: user }
+  ]
+}
+
+/** 返回风格检查警告（客观、可解释的提示，不阻断 OJ） */
+export function checkStyle(draft, languages = ['cpp', 'python']) {
+  const warnings = []
+  const codes = Object.fromEntries((draft.codes || []).map((c) => [c.lang, c.code]))
+  if (languages.includes('cpp') && codes.cpp) {
+    const code = codes.cpp
+    const cpp17 = [
+      [/\bif\s+constexpr\b/, 'if constexpr（C++17）'],
+      [/\bauto\s*\[/, '结构化绑定（C++17）'],
+      [/\bstd::optional\b/, 'std::optional（C++17）'],
+      [/\bstd::string_view\b/, 'std::string_view（C++17）'],
+      [/\bstd::filesystem\b/, 'std::filesystem（C++17）'],
+      [/\bstd::clamp\b/, 'std::clamp（C++17）']
+    ]
+    for (const [re, label] of cpp17) if (re.test(code)) warnings.push(`C++ 使用了 ${label}，不符合 C++14`)
+    if (!/#include\s*<\s*bits\/stdc\+\+\.h\s*>/.test(code)) warnings.push('C++ 未使用 #include<bits/stdc++.h> 头文件')
+    if (!/using\s+namespace\s+std\s*;/.test(code)) warnings.push('C++ 缺少 using namespace std;')
+    const nonBlank = code.split('\n').filter((l) => l.trim() && !/^[{}\s]+$/.test(l))
+    const commented = nonBlank.filter((l) => /\/\//.test(l)).length
+    if (nonBlank.length >= 8 && commented / nonBlank.length < 0.35) warnings.push('C++ 行尾注释覆盖偏少，建议关键语句补充中文注释')
+    if (/(^|\n)\s*\/\/\s*(TODO|FIXME)/i.test(code)) warnings.push('C++ 含 TODO/FIXME 标记')
+  }
+  if (languages.includes('python') && codes.python) {
+    const code = codes.python
+    if (/^\s*#.*TODO|^.*\bTODO\b/m.test(code)) warnings.push('Python 含 TODO 标记')
+    const nonBlank = code.split('\n').filter((l) => l.trim())
+    const commented = nonBlank.filter((l) => /#/.test(l)).length
+    if (nonBlank.length >= 8 && commented / nonBlank.length < 0.3) warnings.push('Python 注释覆盖偏少，建议关键语句补充中文注释')
+    if (!/[\u4e00-\u9fa5]/.test(code)) warnings.push('Python 注释中没有检测到中文注释')
+  }
+  return warnings
+}
+
+/** 供编辑页/调试用：返回当前默认风格模板结构 */
+export { normalizeStyle, normalizeProvider }

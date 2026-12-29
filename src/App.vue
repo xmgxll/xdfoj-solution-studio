@@ -33,6 +33,7 @@ function navActive(key) {
   if (key === 'problems') return route.name === 'problems'
   if (key === 'teams') return route.name === 'teams' || route.name === 'teamDetail' || route.name === 'teamTraining'
   if (key === 'export') return route.name === 'export'
+  if (key === 'ai') return route.name === 'ai'
   if (key === 'settings') return route.name === 'settings'
   return false
 }
@@ -87,6 +88,9 @@ watch(() => ojAuth.loggedIn, (v) => {
         </router-link>
         <router-link to="/export" class="nav-item" :class="{ active: navActive('export') }">
           <Icon name="download" /> 导出中心
+        </router-link>
+        <router-link to="/ai" class="nav-item" :class="{ active: navActive('ai') }">
+          <Icon name="sparkles" /> AI 生成
         </router-link>
         <router-link to="/settings" class="nav-item" :class="{ active: navActive('settings') }">
           <Icon name="sliders" /> 设置
@@ -153,5 +157,24 @@ a.user-box:hover { background: #F5F8FD; }
   .brand-text, .brand-sub { display: none; }
   .nav-item { padding: 0 10px; }
   .user-box > div:last-child { display: none; }
+}
+@media (max-width: 760px) {
+  .topbar { height: 56px; padding: 0 10px; gap: 8px; }
+  .brand { display: none; }
+  .nav { flex: 1; min-width: 0; margin-left: 0; gap: 2px; overflow-x: auto; scrollbar-width: none; }
+  .nav::-webkit-scrollbar { display: none; }
+  .nav-item { height: 34px; padding: 0 9px; font-size: 13px; gap: 5px; flex: none; border-radius: 8px; }
+  .nav-item .ic { width: 15px; height: 15px; }
+  .topbar-right { margin-left: 0; gap: 0; flex: none; }
+  .api-pill { display: none; }
+  .user-box { border-left: 0; padding: 0; gap: 0; }
+  .avatar { width: 30px; height: 30px; font-size: 13px; }
+  main { min-height: calc(100vh - 56px); }
+}
+@media (max-width: 520px) {
+  .topbar { padding: 0 8px; gap: 6px; }
+  .nav-item { padding: 0 6px; font-size: 12px; gap: 3px; }
+  .nav-item .ic { width: 14px; height: 14px; }
+  .avatar { width: 28px; height: 28px; font-size: 12px; }
 }
 </style>

@@ -11,11 +11,14 @@ import { fileURLToPath } from 'node:url'
 import { ClassicLevel } from 'classic-level'
 import { demoProblems } from './demo-problems.mjs'
 import { createStore } from './store.mjs'
+import { createAiSettings } from './ai-settings.mjs'
+import { createOjJudge } from './oj-judge.mjs'
+import { createAiBatch } from './ai-batch.mjs'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const ROOT = path.resolve(__dirname, '..')
 const DIST = path.join(ROOT, 'dist')
-const DATA_DIR = path.join(__dirname, 'data')
+const DATA_DIR = process.env.STUDIO_DATA_DIR ? path.resolve(process.env.STUDIO_DATA_DIR) : path.join(__dirname, 'data')
 const CONFIG_FILE = path.join(DATA_DIR, 'config.json')
 // 新东方 OJ 教师登录态（Authorization 令牌 + 教师资料），只写本机、不提交 git、不返回给前端
 const OJ_AUTH_FILE = path.join(DATA_DIR, 'oj-auth.json')
@@ -598,6 +601,26 @@ async function ojApi(cfg, token, pathname, { method = 'GET', params = {}, body =
   return json.data !== undefined ? json.data : json
 }
 
+/* ---------------- AI 批量题解服务 ---------------- */
+
+const aiSettings = createAiSettings({ dataDir: DATA_DIR, rootDir: ROOT })
+const ojJudge = createOjJudge({
+  ojRequest: async (pathname, opts = {}, timeoutMs = 12000) => {
+    const cfg = await readConfig()
+    const sess = await readOjSession()
+    if (!sess?.token) throw Object.assign(new Error('请先登录新东方 OJ 教师账号'), { code: 'OJ_AUTH' })
+    try {
+      return await ojApi(cfg, sess.token, pathname, opts, timeoutMs)
+    } catch (err) {
+      if (/fetch failed|ECONNREFUSED|ENOTFOUND|ETIMEDOUT|socket/i.test(String(err?.message || ''))) {
+        throw new Error('无法连接新东方 OJ，请检查网络后重试')
+      }
+      throw err
+    }
+  }
+})
+const aiBatch = createAiBatch({ dataDir: DATA_DIR, settings: aiSettings, judge: ojJudge, store })
+
 /* -------- 读取本机 Edge / Chrome 中已登录的新东方 OJ 教师会话 -------- */
 
 function browserUserDataDirs() {
@@ -1105,6 +1128,102 @@ async function handleApi(req, res, url) {
     }
   }
 
+  /* ---------------- AI 通道 / 风格模板 / 批量生成 ---------------- */
+
+  if (pathname === '/api/ai/settings' && req.method === 'GET') {
+    try {
+      return sendJson(res, 200, { ok: true, ...(await aiSettings.getPublic()) })
+    } catch (err) {
+      return sendJson(res, 500, { ok: false, error: err.message || String(err) })
+    }
+  }
+
+  if (pathname === '/api/ai/settings' && req.method === 'POST') {
+    try {
+      const body = await readBody(req, 4 * 1024 * 1024)
+      const saved = await aiSettings.saveSettings(body)
+      return sendJson(res, 200, { ok: true, ...saved })
+    } catch (err) {
+      return sendJson(res, 400, { ok: false, error: err.message || String(err) })
+    }
+  }
+
+  if (pathname === '/api/ai/settings/test' && req.method === 'POST') {
+    try {
+      const body = await readBody(req)
+      const result = await aiSettings.testProvider(body.provider || body)
+      return sendJson(res, 200, { ok: true, ...result })
+    } catch (err) {
+      return sendJson(res, 200, { ok: false, error: err.message || String(err) })
+    }
+  }
+
+  if (pathname === '/api/ai/tasks' && req.method === 'GET') {
+    try {
+      return sendJson(res, 200, { ok: true, tasks: await aiBatch.listTasks() })
+    } catch (err) {
+      return sendJson(res, 500, { ok: false, error: err.message || String(err) })
+    }
+  }
+
+  if (pathname === '/api/ai/tasks' && req.method === 'POST') {
+    try {
+      const body = await readBody(req)
+      const task = await aiBatch.createTask(body)
+      return sendJson(res, 200, { ok: true, task })
+    } catch (err) {
+      return sendJson(res, err.statusCode || 400, { ok: false, error: err.message || String(err) })
+    }
+  }
+
+  const aiItemMatch = pathname.match(/^\/api\/ai\/tasks\/([^/]+)\/items\/([^/]+)\/(retry|adopt)$/)
+  if (aiItemMatch && req.method === 'POST') {
+    try {
+      const taskId = decodeURIComponent(aiItemMatch[1])
+      const itemId = decodeURIComponent(aiItemMatch[2])
+      const action = aiItemMatch[3]
+      const task = action === 'retry'
+        ? await aiBatch.retryItem(taskId, itemId)
+        : await aiBatch.adoptManual(taskId, itemId)
+      return sendJson(res, 200, { ok: true, task })
+    } catch (err) {
+      return sendJson(res, err.statusCode || 400, { ok: false, error: err.message || String(err) })
+    }
+  }
+
+  const aiTaskActionMatch = pathname.match(/^\/api\/ai\/tasks\/([^/]+)\/(pause|resume|cancel)$/)
+  if (aiTaskActionMatch && req.method === 'POST') {
+    try {
+      const taskId = decodeURIComponent(aiTaskActionMatch[1])
+      const action = aiTaskActionMatch[2]
+      const task = action === 'pause' ? await aiBatch.pauseTask(taskId)
+        : action === 'resume' ? await aiBatch.resumeTask(taskId)
+          : await aiBatch.cancelTask(taskId)
+      return sendJson(res, 200, { ok: true, task })
+    } catch (err) {
+      return sendJson(res, err.statusCode || 400, { ok: false, error: err.message || String(err) })
+    }
+  }
+
+  const aiTaskMatch = pathname.match(/^\/api\/ai\/tasks\/([^/]+)$/)
+  if (aiTaskMatch) {
+    const taskId = decodeURIComponent(aiTaskMatch[1])
+    if (req.method === 'GET') {
+      try {
+        return sendJson(res, 200, { ok: true, task: await aiBatch.getTask(taskId) })
+      } catch (err) {
+        return sendJson(res, err.statusCode || 404, { ok: false, error: err.message || String(err) })
+      }
+    }
+    if (req.method === 'DELETE') {
+      try {
+        return sendJson(res, 200, { ok: true, ...(await aiBatch.deleteTask(taskId)) })
+      } catch (err) {
+        return sendJson(res, err.statusCode || 400, { ok: false, error: err.message || String(err) })
+      }
+    }
+  }
+
   if (pathname === '/api/settings' && req.method === 'GET') {
     return sendJson(res, 200, await readConfig())
   }
@@ -1285,6 +1404,7 @@ async function serveStatic(req, res, url) {
 }
 
 await store.load()
+await aiBatch.load()
 
 const server = http.createServer(async (req, res) => {
   try {

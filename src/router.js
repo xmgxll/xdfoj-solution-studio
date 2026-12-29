@@ -8,6 +8,7 @@ const PrintView = () => import('./views/PrintView.vue')
 const TeamsView = () => import('./views/TeamsView.vue')
 const TeamDetailView = () => import('./views/TeamDetailView.vue')
 const TrainingDetailView = () => import('./views/TrainingDetailView.vue')
+const AiView = () => import('./views/AiView.vue')
 
 const routes = [
   { path: '/', redirect: '/problems' },
@@ -17,6 +18,7 @@ const routes = [
   { path: '/teams/:gid', name: 'teamDetail', component: TeamDetailView, meta: { title: '团队详情' } },
   { path: '/teams/:gid/trainings/:tid', name: 'teamTraining', component: TrainingDetailView, meta: { title: '团队训练' } },
   { path: '/export', name: 'export', component: ExportView, meta: { title: '导出中心' } },
+  { path: '/ai', name: 'ai', component: AiView, meta: { title: 'AI 生成' } },
   { path: '/data', redirect: { path: '/settings', query: { tab: 'data' } } },
   { path: '/settings', name: 'settings', component: SettingsView, meta: { title: '数据包与设置' } },
   { path: '/print', name: 'print', component: PrintView, meta: { bare: true, title: 'PDF 排版' } },
