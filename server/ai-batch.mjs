@@ -84,30 +84,33 @@ export function createAiBatch({ dataDir, settings, judge, store }) {
     return Object.fromEntries(languages.map((l) => [l, verification?.[l]?.accepted ? true : false]))
   }
 
-  async function generateDraftWithRetry(task, problem, style, repair) {
-    let messages = buildMessages({ problem, style, languages: task.languages, repair, extraPrompt: task.extraPrompt || '' })
+  async function generateDraftWithRetry(task, problem, style, repair, languages) {
+    let messages = buildMessages({ problem, style, languages, repair, extraPrompt: task.extraPrompt || '' })
     let lastErr = null
     for (let attempt = 0; attempt < 2; attempt++) {
       const { text, provider } = await settings.callWithFallback(task.providerMode, messages)
       try {
-        const draft = parseDraftText(text, task.languages)
+        const draft = parseDraftText(text, languages)
         return { draft, provider, raw: text }
       } catch (e) {
         lastErr = e
         messages = [
           ...messages,
           { role: 'assistant', content: String(text).slice(0, 4000) },
-          { role: 'user', content: `上一次输出无法解析为合法题解 JSON：${e.message}。请严格只输出完整 JSON 对象，不要代码围栏和解释，并确保 codes 中包含 ${task.languages.join('、')} 的完整代码。` }
+          { role: 'user', content: `上一次输出无法解析为合法题解 JSON：${e.message}。请严格只输出完整 JSON 对象，不要代码围栏和解释，并确保 codes 中包含 ${languages.join('、')} 的完整代码。` }
         ]
       }
     }
     throw lastErr || new Error('AI 输出解析失败')
   }
 
+  function langLabel(l) { return l === 'cpp' ? 'C++14' : l === 'python' ? 'Python 3' : String(l) }
+
   async function adoptItem(task, item) {
     if (!item.draft) throw new Error('还没有生成的题解草稿')
     for (const l of task.languages) {
-      if (!item.verification?.[l]?.accepted) throw new Error('需要所有要求的语言都通过 OJ 判题后才能写入题解库')
+      const v = item.verification?.[l]
+      if (!v?.accepted && !v?.skipped) throw new Error('需要要求的语言都通过 OJ 判题（或已跳过不支持的语言）后才能写入题解库')
     }
     const state = store.getState()
     const siblings = state.solutions.filter((s) => s.problemId === item.problemId)
@@ -133,10 +136,11 @@ export function createAiBatch({ dataDir, settings, judge, store }) {
       updatedAt: ts
     }
     await store.batch({ solutionsPut: [solution] })
+    const skipped = task.languages.filter((l) => item.verification?.[l]?.skipped).map(langLabel)
     item.adoptedSolutionId = solution.id
     item.status = 'adopted'
     item.updatedAt = ts
-    appendLog(item, `两语言 AC，已写入题解库（${solution.id}）`)
+    appendLog(item, `判题通过${skipped.length ? `（${skipped.join('、')} 已跳过）` : ''}，已写入题解库（${solution.id}）`)
     return solution
   }
 
@@ -154,18 +158,30 @@ export function createAiBatch({ dataDir, settings, judge, store }) {
       const style = styles.find((s) => s.id === task.styleId) || styles[0]
       const probInfo = await judge.getProblem(item.ojId)
       if (probInfo.problem.title) item.title = item.title || probInfo.problem.title
-      const missing = task.languages.filter((l) => !probInfo.languages[l])
-      if (missing.length) {
+      const targetLanguages = task.languages.filter((l) => probInfo.languages[l])
+      const skippedLanguages = task.languages.filter((l) => !probInfo.languages[l])
+      if (!targetLanguages.length) {
         const avail = Object.values(probInfo.languages).filter(Boolean).map((x) => x.name)
-        const names = missing.map((l) => l === 'cpp' ? 'C++14' : 'Python 3').join('、')
-        throw new Error(`该题 OJ 不支持 ${names}${avail.length ? '（可用：' + avail.join('、') + '）' : '（未获取到可用语言）'}`)
+        const names = task.languages.map(langLabel).join('、')
+        throw new Error(`该题 OJ 没有 ${names}${avail.length ? '（可用：' + avail.join('、') + '）' : '（未获取到可用语言）'}`)
+      }
+      const skippedVerification = {}
+      for (const l of skippedLanguages) {
+        skippedVerification[l] = {
+          accepted: true,
+          skipped: true,
+          verdict: 'SKIP',
+          verdictLabel: `跳过（OJ 不支持 ${langLabel(l)}）`,
+          detail: `本题 OJ 没有 ${langLabel(l)}，已跳过该语言`
+        }
+        appendLog(item, `本题 OJ 没有 ${langLabel(l)}，跳过 ${langLabel(l)} 提交`)
       }
 
       const maxRounds = 1 + Math.max(0, Number(task.maxFixAttempts) || 0)
       let draft = null
       let lastProvider = ''
-      let verification = {}
-      item.verification = {}
+      let verification = { ...skippedVerification }
+      item.verification = { ...skippedVerification }
       item.styleWarnings = []
 
       for (let round = 0; round < maxRounds; round++) {
@@ -176,10 +192,10 @@ export function createAiBatch({ dataDir, settings, judge, store }) {
 
         const repair = round === 0 ? null : {
           verification,
-          feedback: feedbackText(verification, task.languages),
+          feedback: feedbackText(verification, targetLanguages),
           draft
         }
-        const { draft: generated, provider } = await generateDraftWithRetry(task, probInfo.problem, style, repair)
+        const { draft: generated, provider } = await generateDraftWithRetry(task, probInfo.problem, style, repair, targetLanguages)
         lastProvider = `${provider.name}${provider.model ? ' · ' + provider.model : (provider.command ? ' · ' + provider.command : '')}`
         // 已通过的语言强制保留上一轮代码
         const nextCodes = generated.codes.map((c) => {
@@ -192,13 +208,13 @@ export function createAiBatch({ dataDir, settings, judge, store }) {
         draft = { ...generated, codes: nextCodes }
         item.draft = draft
         item.providerUsed = lastProvider
-        item.styleWarnings = checkStyle(draft, task.languages)
+        item.styleWarnings = checkStyle(draft, targetLanguages)
         if (item.styleWarnings.length) appendLog(item, '风格检查提示：' + item.styleWarnings.join('；'))
         else appendLog(item, `AI 已生成第 ${round + 1} 版题解（${lastProvider}）`)
         await persist()
 
         let fatalJudge = false
-        for (const lang of task.languages) {
+        for (const lang of targetLanguages) {
           if (verification?.[lang]?.accepted) continue
           const langCfg = probInfo.languages[lang]
           const codeObj = draft.codes.find((c) => c.lang === lang)
@@ -249,11 +265,11 @@ export function createAiBatch({ dataDir, settings, judge, store }) {
           if (fatalJudge) break
         }
         if (fatalJudge) {
-          const msg = feedbackText(verification, task.languages) || 'OJ 判题超时'
+          const msg = feedbackText(verification, targetLanguages) || 'OJ 判题超时'
           throw new Error(`判题超时：${msg}`)
         }
 
-        const allAccepted = task.languages.every((l) => verification?.[l]?.accepted)
+        const allAccepted = task.languages.every((l) => verification?.[l]?.accepted || verification?.[l]?.skipped)
         if (allAccepted) {
           item.status = 'accepted'
           item.updatedAt = nowIso()
@@ -275,7 +291,7 @@ export function createAiBatch({ dataDir, settings, judge, store }) {
       }
 
       item.status = 'failed'
-      item.error = `判题未全部通过：${feedbackText(verification, task.languages).replace(/\n/g, '；')}`.slice(0, 1000)
+      item.error = `判题未全部通过：${feedbackText(verification, targetLanguages).replace(/\n/g, '；')}`.slice(0, 1000)
       item.updatedAt = nowIso()
       appendLog(item, item.error)
       await persist()

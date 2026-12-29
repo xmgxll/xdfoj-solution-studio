@@ -608,6 +608,7 @@ function verdictOf(item, lang) { return item.verification?.[lang] || null }
 function verdictShort(item, lang) {
   const v = verdictOf(item, lang)
   if (!v) return '未测'
+  if (v.skipped) return '跳过'
   if (v.accepted) return 'AC'
   if (v.submitting || ['PENDING', 'COMPILING', 'JUDGING', 'SUBMITTING'].includes(v.verdict)) return '判题中'
   return v.verdict || '—'
@@ -615,13 +616,14 @@ function verdictShort(item, lang) {
 function verdictClass(item, lang) {
   const v = verdictOf(item, lang)
   if (!v) return 'v-idle'
+  if (v.skipped) return 'v-idle'
   if (v.accepted) return 'v-ac'
   if (v.submitting || ['PENDING', 'COMPILING', 'JUDGING', 'SUBMITTING'].includes(v.verdict)) return 'v-run'
   return 'v-fail'
 }
 function canRetry(item) { return item.status === 'failed' || item.status === 'verified' }
 function canManualAdopt(task, item) {
-  return item.status === 'verified' && !item.adoptedSolutionId && (task.languages || []).every((l) => item.verification?.[l]?.accepted)
+  return item.status === 'verified' && !item.adoptedSolutionId && (task.languages || []).every((l) => item.verification?.[l]?.accepted || item.verification?.[l]?.skipped)
 }
 function fmtTime(v) {
   if (!v) return ''
@@ -1112,7 +1114,7 @@ onBeforeUnmount(() => { if (pollTimer) clearInterval(pollTimer) })
             </div>
             <template v-if="verdictOf(detailItem, lang)">
               <div class="verif-line">{{ verdictOf(detailItem, lang).verdictLabel || '' }}<template v-if="verdictOf(detailItem, lang).submitId"> · 提交 #{{ verdictOf(detailItem, lang).submitId }}</template></div>
-              <div v-if="verdictOf(detailItem, lang).accepted" class="verif-line muted">{{ verdictOf(detailItem, lang).time }}ms · {{ verdictOf(detailItem, lang).memory }}KB</div>
+              <div v-if="verdictOf(detailItem, lang).accepted && !verdictOf(detailItem, lang).skipped" class="verif-line muted">{{ verdictOf(detailItem, lang).time }}ms · {{ verdictOf(detailItem, lang).memory }}KB</div>
               <div v-if="verdictOf(detailItem, lang).errorMessage" class="verif-err">{{ verdictOf(detailItem, lang).errorMessage }}</div>
               <div v-if="verdictOf(detailItem, lang).failedCases?.length" class="verif-line muted">{{ verdictOf(detailItem, lang).failedCases.join('，') }}</div>
             </template>
