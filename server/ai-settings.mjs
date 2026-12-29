@@ -3,13 +3,7 @@ import fsp from 'node:fs/promises'
 import path from 'node:path'
 import { spawn } from 'node:child_process'
 
-export const COST_TIERS = [
-  { value: 'free', label: '免费', rank: 0 },
-  { value: 'low', label: '低价', rank: 1 },
-  { value: 'standard', label: '标准', rank: 2 },
-  { value: 'high', label: '高价', rank: 3 }
-]
-const COST_RANK = Object.fromEntries(COST_TIERS.map((x) => [x.value, x.rank]))
+const LEGACY_TIER_RATES = { free: 0, low: 0.5, standard: 1, high: 2 }
 
 export const DEFAULT_CPP_EXAMPLE = `#include<bits/stdc++.h>
 using namespace std;
@@ -85,7 +79,14 @@ function strList(v) {
   if (typeof v === 'string') return v.split(/\r?\n/).map((x) => x.replace(/^[-*•]\s*/, '').trim()).filter(Boolean)
   return []
 }
-function normalizeTier(v) { return COST_RANK[v] !== undefined ? v : 'low' }
+function normalizeCreditRate(v, legacyTier) {
+  const raw = String(v ?? '').trim()
+  if (raw !== '') {
+    const n = Number(raw)
+    if (Number.isFinite(n) && n >= 0) return Math.min(999, Math.round(n * 100) / 100)
+  }
+  return LEGACY_TIER_RATES[legacyTier] ?? 1
+}
 function normalizeArgs(v) {
   if (Array.isArray(v)) return v.map((x) => String(x ?? '')).filter((x) => x !== '')
   if (typeof v === 'string') return v.split(/\r?\n/).map((x) => x.trim()).filter(Boolean)
@@ -98,7 +99,7 @@ function normalizeProvider(p = {}) {
     name: str(p.name) || (type === 'cli' ? 'CLI 通道' : 'API 通道'),
     type,
     enabled: p.enabled !== false,
-    costTier: normalizeTier(p.costTier),
+    creditRate: normalizeCreditRate(p.creditRate, p.costTier),
     timeoutSec: Math.min(600, Math.max(10, Number(p.timeoutSec) || 120)),
     baseUrl: str(p.baseUrl),
     model: str(p.model),
@@ -235,8 +236,7 @@ export function createAiSettings({ dataDir, rootDir = process.cwd() }) {
     const { providers, styles } = await loadRaw()
     return {
       providers: providers.map(publicProvider),
-      styles,
-      costTiers: COST_TIERS.map(({ value, label }) => ({ value, label }))
+      styles
     }
   }
   async function saveSettings({ providers, styles } = {}) {
@@ -274,7 +274,7 @@ export function createAiSettings({ dataDir, rootDir = process.cwd() }) {
       if (!one) throw new Error('所选 AI 通道不存在或未启用')
       return [one]
     }
-    list = [...list].sort((a, b) => (COST_RANK[a.costTier] ?? 9) - (COST_RANK[b.costTier] ?? 9))
+    list = [...list].sort((a, b) => (Number(a.creditRate) || 0) - (Number(b.creditRate) || 0))
     if (!list.length) throw new Error('还没有可用的 AI 通道，去「通道与风格」添加并启用')
     return list
   }

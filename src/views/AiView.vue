@@ -57,7 +57,6 @@ async function addByOjId() {
 /* ---------------- AI 通道与风格设置 ---------------- */
 const providers = ref([])
 const styles = ref([])
-const costTiers = ref([])
 const activeStyleId = ref('')
 const loadingSettings = ref(false)
 const savingSettings = ref(false)
@@ -91,21 +90,16 @@ const WORKBUDDY_MODELS = [
   { id: 'kimi-k3-1', name: 'Kimi-K3', rate: 1.62 },
 ]
 
-function creditText(m) { return `x${Number(m.rate).toFixed(2)}` }
-function creditClass(m) {
-  const r = Number(m.rate) || 0
+function creditText(rate) { return `x${Number(rate || 0).toFixed(2)}` }
+function creditClass(rate) {
+  const r = Number(rate) || 0
   if (r === 0) return 'b-green'
   return r <= 0.5 ? 'b-blue' : r <= 1 ? 'b-orange' : 'b-red'
-}
-function creditTier(m) {
-  const r = Number(m.rate) || 0
-  if (r === 0) return 'free'
-  return r <= 0.5 ? 'low' : r <= 1 ? 'standard' : 'high'
 }
 function isWorkbuddyProvider(p) {
   return p?.type === 'cli' && /workbuddy|codebuddy/i.test([p.name, p.command, ...(p.args || [])].join(' '))
 }
-function workbuddyModelId(args = []) {
+function modelFromArgs(args = []) {
   for (let i = 0; i < args.length; i++) {
     if (args[i] === '--model' && args[i + 1]) return args[i + 1]
     if (String(args[i]).startsWith('--model=')) return String(args[i]).slice(8)
@@ -114,30 +108,53 @@ function workbuddyModelId(args = []) {
 }
 function workbuddyModel(p) {
   if (!isWorkbuddyProvider(p)) return null
-  const id = p.model || workbuddyModelId(p.args || [])
-  return WORKBUDDY_MODELS.find((m) => m.id === id) || { id: id || 'hy4.1-flash', name: id || 'Hy4.1 flash', rate: 0 }
+  const id = p.model || modelFromArgs(p.args || [])
+  const found = WORKBUDDY_MODELS.find((m) => m.id === id)
+  if (found) return found
+  const rate = Number(p.creditRate)
+  return { id: id || 'hy4.1-flash', name: id || 'Hy4.1 flash', rate: Number.isFinite(rate) ? rate : 0 }
 }
-function setWorkbuddyModelArgs(args, modelId) {
+function setModelArgs(args, modelId, always = false) {
   const out = []
+  let hadModel = false
   for (let i = 0; i < args.length; i++) {
     const a = args[i]
-    if (a === '--model') { i++; continue }
-    if (String(a).startsWith('--model=')) continue
+    if (a === '--model') {
+      hadModel = true
+      if (modelId) out.push('--model', modelId)
+      i++
+      continue
+    }
+    if (String(a).startsWith('--model=')) {
+      hadModel = true
+      if (modelId) out.push('--model=' + modelId)
+      continue
+    }
     out.push(a)
   }
-  if (modelId) out.push('--model', modelId)
+  if (modelId && !hadModel && always) out.push('--model', modelId)
   return out
 }
-
-function tierLabel(v) { return ({ free: '免费', low: '低价', standard: '标准', high: '高价' })[v] || '低价' }
-function tierClass(v) { return ({ free: 'b-green', low: 'b-blue', standard: 'b-orange', high: 'b-red' })[v] || 'b-gray' }
+function providerModelId(p) {
+  if (isWorkbuddyProvider(p)) return workbuddyModel(p).id
+  return p.model || modelFromArgs(p.args || []) || ''
+}
+function providerModelName(p) {
+  if (isWorkbuddyProvider(p)) return workbuddyModel(p).name
+  const id = providerModelId(p)
+  return id || '未填模型'
+}
+function providerRate(p) {
+  if (isWorkbuddyProvider(p)) return workbuddyModel(p).rate
+  const n = Number(p?.creditRate)
+  return Number.isFinite(n) && p?.creditRate !== '' && p?.creditRate !== null && p?.creditRate !== undefined ? n : 1
+}
 function lineList(v) { return (Array.isArray(v) ? v : []).join('\n') }
 function setLines(obj, key, text) { obj[key] = String(text).split(/\r?\n/) }
 
 function applySettings(data = {}) {
   if (Array.isArray(data.providers)) providers.value = data.providers
   if (Array.isArray(data.styles)) styles.value = data.styles
-  if (Array.isArray(data.costTiers) && data.costTiers.length) costTiers.value = data.costTiers
   if (!styles.value.some((s) => s.id === activeStyleId.value)) activeStyleId.value = styles.value[0]?.id || ''
   if (!styles.value.some((s) => s.id === form.styleId)) form.styleId = styles.value[0]?.id || ''
   if (form.providerMode !== 'auto' && !providers.value.some((p) => p.id === form.providerMode && p.enabled)) form.providerMode = 'auto'
@@ -190,7 +207,7 @@ const isWorkbuddyForm = computed(() => providerForm.value.type === 'cli' && /wor
 
 function blankProvider() {
   return {
-    id: '', name: '', type: 'api', enabled: true, costTier: 'low', timeoutSec: 120,
+    id: '', name: '', type: 'api', enabled: true, creditRate: 1, timeoutSec: 120,
     baseUrl: '', model: '', apiKey: '', hasApiKey: false, apiKeyHint: '', maxTokens: 6144,
     command: '', argsText: '', promptMode: 'stdin', cwd: '', shell: false
   }
@@ -198,8 +215,15 @@ function blankProvider() {
 function openProvider(p = null) {
   modalTest.value = { ok: null, text: '' }
   if (p) {
-    providerForm.value = { ...blankProvider(), ...p, argsText: (p.args || []).join('\n') }
-    if (isWorkbuddyProvider(p)) providerForm.value.model = workbuddyModel(p).id
+    const form = { ...blankProvider(), ...p, argsText: (p.args || []).join('\n') }
+    if (isWorkbuddyProvider(p)) {
+      const m = workbuddyModel(p)
+      form.model = m.id
+      form.creditRate = m.rate
+    } else {
+      form.model = providerModelId(p)
+    }
+    providerForm.value = form
   } else {
     providerForm.value = blankProvider()
   }
@@ -207,24 +231,32 @@ function openProvider(p = null) {
 }
 function providerPayload() {
   const f = providerForm.value
+  const isWorkbuddy = isWorkbuddyForm.value
   const p = { ...f }
   p.args = String(f.argsText || '').split(/\r?\n/).map((x) => x.trim()).filter(Boolean)
   delete p.argsText
   delete p.apiKeyHint
-  if (p.type === 'cli' && isWorkbuddyForm.value) {
+  p.model = String(f.model || '').trim()
+  if (isWorkbuddy) {
     const m = WORKBUDDY_MODELS.find((x) => x.id === p.model) || WORKBUDDY_MODELS[0]
     p.model = m.id
-    p.args = setWorkbuddyModelArgs(p.args, m.id)
-    p.costTier = creditTier(m)
+    p.args = setModelArgs(p.args, m.id, true)
+    p.creditRate = m.rate
+  } else {
+    if (p.type === 'cli') p.args = setModelArgs(p.args, p.model, false)
+    const r = Number(f.creditRate)
+    p.creditRate = Number.isFinite(r) && r >= 0 ? Math.min(999, Math.round(r * 100) / 100) : 1
   }
+  delete p.costTier
   if (!p.id) p.id = 'prov-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5)
   return p
 }
 function validateProvider(p) {
   if (!p.name) return '通道名称没填'
+  if (!p.model) return '模型名没填'
+  if (!Number.isFinite(Number(p.creditRate)) || Number(p.creditRate) < 0) return '积分倍率没填'
   if (p.type === 'api') {
     if (!p.baseUrl) return '接口地址没填'
-    if (!p.model) return '模型名没填'
     if (!p.apiKey && !p.hasApiKey) return 'API Key 没填'
   } else if (!p.command) return 'CLI 命令没填'
   return ''
@@ -555,8 +587,8 @@ onBeforeUnmount(() => { if (pollTimer) clearInterval(pollTimer) })
             <div class="field">
               <label>AI 通道</label>
               <select v-model="form.providerMode" class="select">
-                <option value="auto">自动（优先免费/低价）</option>
-                <option v-for="p in enabledProviders" :key="p.id" :value="p.id">{{ p.name }} · {{ tierLabel(p.costTier) }}</option>
+                <option value="auto">自动（优先低倍率）</option>
+                <option v-for="p in enabledProviders" :key="p.id" :value="p.id">{{ p.name }} · {{ providerModelName(p) }} · 积分 {{ creditText(providerRate(p)) }}</option>
               </select>
             </div>
           </div>
@@ -696,7 +728,7 @@ onBeforeUnmount(() => { if (pollTimer) clearInterval(pollTimer) })
           <div class="sec-head">
             <div>
               <h2 class="card-title">AI 通道</h2>
-              <div class="card-sub">支持 API 与本地 CLI，自动优先免费/低价</div>
+              <div class="card-sub">支持 API 与本地 CLI，自动优先低倍率</div>
             </div>
             <button class="btn btn-sm btn-primary" type="button" @click="openProvider()"><Icon name="plus" :size="15" /> 添加通道</button>
           </div>
@@ -713,10 +745,7 @@ onBeforeUnmount(() => { if (pollTimer) clearInterval(pollTimer) })
               <div class="row wrap prov-name">
                 <b>{{ p.name }}</b>
                 <span class="badge b-blue">{{ p.type === 'cli' ? 'CLI' : 'API' }}</span>
-                <template v-if="workbuddyModel(p)">
-                  <span class="badge" :class="creditClass(workbuddyModel(p))">{{ workbuddyModel(p).name }} · 积分 {{ creditText(workbuddyModel(p)) }}</span>
-                </template>
-                <span v-else class="badge" :class="tierClass(p.costTier)">{{ tierLabel(p.costTier) }}</span>
+                <span class="badge" :class="creditClass(providerRate(p))">{{ providerModelName(p) }} · 积分 {{ creditText(providerRate(p)) }}</span>
                 <span v-if="!p.enabled" class="badge b-gray">已停用</span>
               </div>
               <div class="prov-ops">
@@ -812,19 +841,20 @@ onBeforeUnmount(() => { if (pollTimer) clearInterval(pollTimer) })
           <label>通道名称</label>
           <input v-model="providerForm.name" class="input" type="text" placeholder="例如 豆包 CLI / WorkBuddy CLI" />
         </div>
-        <div v-if="isWorkbuddyForm" class="field">
+        <div class="field">
           <label>模型与积分倍率</label>
-          <select v-model="providerForm.model" class="select">
+          <select v-if="isWorkbuddyForm" v-model="providerForm.model" class="select">
             <option v-if="providerForm.model && !WORKBUDDY_MODELS.some((m) => m.id === providerForm.model)" :value="providerForm.model">{{ providerForm.model }} · 自定义</option>
-            <option v-for="m in WORKBUDDY_MODELS" :key="m.id" :value="m.id">{{ m.name }} · 积分 {{ creditText(m) }}{{ m.note ? ' · ' + m.note : '' }}</option>
+            <option v-for="m in WORKBUDDY_MODELS" :key="m.id" :value="m.id">{{ m.name }} · 积分 {{ creditText(m.rate) }}{{ m.note ? ' · ' + m.note : '' }}</option>
           </select>
-          <div class="field-tip">倍率来自本机 WorkBuddy 配置，实际以 WorkBuddy 为准</div>
-        </div>
-        <div v-else class="field">
-          <label>费用档位</label>
-          <select v-model="providerForm.costTier" class="select">
-            <option v-for="t in (costTiers.length ? costTiers : [{ value: 'free', label: '免费' }, { value: 'low', label: '低价' }, { value: 'standard', label: '标准' }, { value: 'high', label: '高价' }])" :key="t.value" :value="t.value">{{ t.label }}</option>
-          </select>
+          <div v-else class="model-rate-row">
+            <input v-model="providerForm.model" class="input mono" type="text" placeholder="模型名" />
+            <div class="rate-input">
+              <span>x</span>
+              <input v-model.number="providerForm.creditRate" type="number" min="0" step="0.01" aria-label="积分倍率" />
+            </div>
+          </div>
+          <div class="field-tip">{{ isWorkbuddyForm ? '倍率按 WorkBuddy 当前配置' : '模型 + 积分倍率，自动按倍率从低到高' }}</div>
         </div>
       </div>
       <div class="field">
@@ -843,17 +873,13 @@ onBeforeUnmount(() => { if (pollTimer) clearInterval(pollTimer) })
         </div>
         <div class="form-grid">
           <div class="field">
-            <label>模型名</label>
-            <input v-model="providerForm.model" class="input mono" type="text" placeholder="例如 doubao-lite-32k / deepseek-chat" />
-          </div>
-          <div class="field">
             <label>最大输出 tokens</label>
             <input v-model.number="providerForm.maxTokens" class="input" type="number" min="512" max="16384" step="256" />
           </div>
-        </div>
-        <div class="field">
-          <label>API Key</label>
-          <input v-model="providerForm.apiKey" class="input mono" type="password" autocomplete="off" :placeholder="providerForm.hasApiKey ? `已保存（${providerForm.apiKeyHint}），留空不修改` : '只保存在本机 server/data/ai-config.json'" />
+          <div class="field">
+            <label>API Key</label>
+            <input v-model="providerForm.apiKey" class="input mono" type="password" autocomplete="off" :placeholder="providerForm.hasApiKey ? `已保存（${providerForm.apiKeyHint}），留空不修改` : '只保存在本机 server/data/ai-config.json'" />
+          </div>
         </div>
       </template>
 
@@ -1016,6 +1042,18 @@ onBeforeUnmount(() => { if (pollTimer) clearInterval(pollTimer) })
 .err-text { color: var(--red); margin-top: 6px; }
 
 .form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-bottom: 12px; }
+.model-rate-row { display: flex; align-items: center; gap: 8px; }
+.model-rate-row > .input { flex: 1; min-width: 0; }
+.rate-input {
+  display: flex; align-items: center; flex: none; width: 108px; height: 38px; padding: 0 8px 0 10px;
+  border: 1px solid var(--line); border-radius: 10px; background: #fff; box-sizing: border-box;
+}
+.rate-input:focus-within { border-color: var(--primary); }
+.rate-input span { color: var(--ink-3); font-size: 13px; font-weight: 700; font-family: var(--mono); }
+.rate-input input {
+  width: 100%; min-width: 0; height: 100%; padding: 0 0 0 2px; border: 0; outline: none;
+  background: transparent; color: var(--ink); font-size: 13px; font-family: var(--mono);
+}
 .ai-page .field { min-width: 0; }
 .prompt-field { margin-bottom: 12px; }
 .prompt-ta { min-height: 76px; resize: vertical; line-height: 1.6; }
