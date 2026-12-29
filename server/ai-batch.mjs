@@ -4,13 +4,11 @@ import path from 'node:path'
 import { randomBytes } from 'node:crypto'
 import { buildMessages, checkStyle, parseDraftText } from './ai-settings.mjs'
 
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 const nowIso = () => new Date().toISOString()
 function uid(prefix) { return `${prefix}-${Date.now().toString(36)}-${randomBytes(3).toString('hex')}` }
 function clone(v) { return JSON.parse(JSON.stringify(v)) }
 function str(v) { return String(v ?? '').trim() }
 
-const SUBMIT_INTERVAL_MS = Number(process.env.OJ_SUBMIT_INTERVAL_MS || 3000)
 const POLL_INTERVAL_MS = Number(process.env.OJ_POLL_INTERVAL_MS || 1500)
 const JUDGE_TIMEOUT_MS = Number(process.env.OJ_JUDGE_TIMEOUT_MS || 90000)
 
@@ -210,9 +208,6 @@ export function createAiBatch({ dataDir, settings, judge, store }) {
           }
           item.status = 'submitting'
           item.updatedAt = nowIso()
-          const wait = SUBMIT_INTERVAL_MS - (Date.now() - (processItem._lastSubmitAt || 0))
-          if (wait > 0) await sleep(wait)
-          processItem._lastSubmitAt = Date.now()
           appendLog(item, `提交 ${item.ojId} ${langCfg.label}（${langCfg.name}）`)
           await persist()
           const result = await judge.submitAndJudge({
@@ -221,6 +216,12 @@ export function createAiBatch({ dataDir, settings, judge, store }) {
             code: codeObj.code,
             timeoutMs: JUDGE_TIMEOUT_MS,
             intervalMs: POLL_INTERVAL_MS,
+            onNotice: (n) => {
+              if (n?.type !== 'rate_limit') return
+              appendLog(item, `OJ 提示提交频率过快，等待 ${Math.ceil(n.waitMs / 1000)} 秒后重试（第 ${n.attempt}/${n.maxRetries} 次）`)
+              item.updatedAt = nowIso()
+              persist()
+            },
             onProgress: (p) => {
               const prev = item.verification?.[lang] || {}
               item.verification = {

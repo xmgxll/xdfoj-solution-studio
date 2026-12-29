@@ -3,6 +3,16 @@ import { normalizeOjProblemData } from './ai-settings.mjs'
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 
+// 新东方 OJ 对提交频率有限制（提示“提交频率过快”）。默认每次提交间隔 20 秒，
+// 所有任务共用同一队列串行提交；若仍被限流，自动递增等待后重试。
+const SUBMIT_INTERVAL_MS = Math.max(0, Number(process.env.OJ_SUBMIT_INTERVAL_MS ?? 20000) || 0)
+const RATE_LIMIT_WAIT_MS = Math.max(100, Number(process.env.OJ_RATE_LIMIT_WAIT_MS ?? 30000) || 30000)
+const RATE_LIMIT_MAX_RETRIES = Math.max(0, Number(process.env.OJ_RATE_LIMIT_RETRIES ?? 5) || 0)
+const RATE_LIMIT_RE = /提交频率过快|提交过于频繁|提交太频繁|频率过快|请稍后再尝试|操作过于频繁/
+export function isRateLimitError(err) {
+  return RATE_LIMIT_RE.test(String(err?.message || err || '')) || Number(err?.statusCode) === 429
+}
+
 export const STATUS_MAP = {
   '-10': { code: 'NS', label: '未提交' },
   '-5': { code: 'SNR', label: '未知结果' },
@@ -49,6 +59,45 @@ export function resolveAvailableLanguages(names = [], details = []) {
 }
 
 export function createOjJudge({ ojRequest }) {
+  let nextSubmitAt = 0
+  let submitTurn = Promise.resolve()
+  let submitIntervalMs = SUBMIT_INTERVAL_MS
+
+  async function submitOnce(body) {
+    let release
+    const prev = submitTurn
+    submitTurn = new Promise((r) => { release = r })
+    await prev
+    try {
+      const wait = nextSubmitAt - Date.now()
+      if (wait > 0) await sleep(wait)
+      return await ojRequest('/submit-problem-judge', { method: 'POST', body }, 20000)
+    } finally {
+      nextSubmitAt = Math.max(nextSubmitAt, Date.now() + submitIntervalMs)
+      release()
+    }
+  }
+
+  async function submitWithRetry(body, onNotice = null) {
+    for (let attempt = 0; ; attempt++) {
+      try {
+        return await submitOnce(body)
+      } catch (err) {
+        if (!isRateLimitError(err)) throw err
+        if (attempt >= RATE_LIMIT_MAX_RETRIES) {
+          throw new Error(`OJ 提示提交频率过快，已自动重试 ${RATE_LIMIT_MAX_RETRIES} 次仍失败：${err?.message || err}`)
+        }
+        const retryNo = attempt + 1
+        const waitMs = Math.min(300000, Math.max(submitIntervalMs, RATE_LIMIT_WAIT_MS * (2 ** attempt)))
+        // 触发过限流后把常规提交间隔也调慢，避免后续每次都要靠重试才成功
+        submitIntervalMs = Math.min(120000, Math.max(submitIntervalMs, waitMs))
+        nextSubmitAt = Math.max(nextSubmitAt, Date.now() + waitMs)
+        if (onNotice) onNotice({ type: 'rate_limit', attempt: retryNo, maxRetries: RATE_LIMIT_MAX_RETRIES, waitMs, message: String(err?.message || err) })
+        await sleep(waitMs)
+      }
+    }
+  }
+
   async function getProblem(ojId) {
     const raw = await ojRequest('/get-problem-detail', { params: { problemId: ojId } }, 15000)
     const problem = normalizeOjProblemData(raw, ojId)
@@ -99,22 +148,19 @@ export function createOjJudge({ ojRequest }) {
     })
   }
 
-  async function submitAndJudge({ ojId, language, code, timeoutMs = 90000, intervalMs = 1500, onProgress = null }) {
-    const sd = await ojRequest('/submit-problem-judge', {
-      method: 'POST',
-      body: {
-        pid: String(ojId),
-        language: String(language),
-        code: String(code),
-        cid: 0,
-        tid: 0,
-        gid: null,
-        isRemote: false,
-        seconds: 0,
-        platform: 0,
-        captcha: ''
-      }
-    }, 20000)
+  async function submitAndJudge({ ojId, language, code, timeoutMs = 90000, intervalMs = 1500, onProgress = null, onNotice = null }) {
+    const sd = await submitWithRetry({
+      pid: String(ojId),
+      language: String(language),
+      code: String(code),
+      cid: 0,
+      tid: 0,
+      gid: null,
+      isRemote: false,
+      seconds: 0,
+      platform: 0,
+      captcha: ''
+    }, onNotice)
     const submitId = sd?.submitId ?? sd?.submit_id ?? sd?.id ?? (typeof sd === 'number' ? sd : null)
     if (!submitId) throw new Error('OJ 没有返回 submitId，提交可能失败')
     const sid = String(submitId)
