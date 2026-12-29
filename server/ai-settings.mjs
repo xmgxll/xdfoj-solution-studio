@@ -601,7 +601,7 @@ ${style.pythonExample ? `\n【Python 3 标准风格示例】\n${style.pythonExam
 必须只输出一个合法 JSON 对象，不要 Markdown 代码围栏，不要任何解释文字。格式如下：
 {"title":"简短题解名称","tags":["算法标签"],"ideaMd":"Markdown 格式的解题思路，分步骤说明","timeComplexity":"O(...)","spaceComplexity":"O(...)","notes":"易错点或老师备注","codes":{"cpp":"完整 C++14 代码","python":"完整 Python 3 代码"}}
 本次需要生成的语言：${langNames}。不需要的语言可以给空字符串，但需要的语言代码必须完整、可直接编译运行并通过题目。
-${hasAccepted ? '这道题用户已经通过 OJ，已通过的代码会提供在用户消息里。对应语言必须原样使用已通过代码，不得改写；重点补全题解标题、标签、解题思路、复杂度、易错点备注，并按需生成其他语言的代码。其他新生成的代码必须严格遵守上面的代码风格与注释规范。\n' : '代码必须严格遵守上面的代码风格与注释规范，C++ 必须使用 C++14 标准。'}`
+${hasAccepted ? '这道题用户已经通过 OJ，已通过的代码会提供在用户消息里。如果这份代码属于本次需要生成的语言，必须保持原有代码逻辑、语句、结构和变量名完全不变，只按上面的代码与注释规范补充中文行尾注释（说明变量、关键步骤和易错处），不得改动代码本身；同时删掉原代码末尾的提交信息注释，也不要新增提交号、作者、提交时间等提交信息注释。然后补全题解标题、标签、解题思路、复杂度、易错点备注，并按需生成其他语言的代码。其他新生成的代码必须严格遵守上面的代码风格与注释规范。\n' : '代码必须严格遵守上面的代码风格与注释规范，C++ 必须使用 C++14 标准。'}`
   const samples = (problem.samples || []).slice(0, 5).map((s, i) => `样例 ${i + 1} 输入：\n${s.input}\n样例 ${i + 1} 输出：\n${s.output}`).join('\n\n')
   const extra = str(extraPrompt).slice(0, 2000)
   let user = `【题目】${problem.ojId || ''} ${problem.title || ''}
@@ -624,10 +624,10 @@ ${samples ? '【样例】\n' + samples : ''}
 【提示】
 ${problem.hint || '（无）'}
 
-${hasAccepted ? `【已通过的代码（${acceptedCode.sourceLabel || 'OJ'}${acceptedCode.submitId ? ' 提交 #' + acceptedCode.submitId : ''}，${acceptedCode.language || ''}）】
+${hasAccepted ? `【已通过的代码（${acceptedCode.sourceLabel || 'OJ'}，${acceptedCode.language || ''}）】
 ${acceptedCode.code}
 
-` : ''}请生成整道题的题解包，包含解题思路、复杂度、易错点和 ${langNames} 参考代码。${hasAccepted ? '已通过语言的代码必须原样保留，不能改写；围绕已通过代码补全其他题解内容。' : ''}${extra ? `
+` : ''}请生成整道题的题解包，包含解题思路、复杂度、易错点和 ${langNames} 参考代码。${hasAccepted ? '已通过代码对应本次需要的语言时，保留原代码逻辑、语句和结构不变，只补充中文行尾注释，不要添加或保留提交号、作者、提交时间等提交信息注释；围绕已通过代码补全其他题解内容。' : ''}${extra ? `
 
 【老师补充提示词】
 ${extra}
@@ -657,7 +657,7 @@ ${prevDraft || '（无）'}
 上一次生成的代码在 XDFOJ 提交后未通过：
 ${failed || '- 未通过'}
 ${repair.feedback ? '错误信息：' + repair.feedback : ''}
-请根据判题反馈修正未通过的代码，已通过的代码必须保持原样，不要改动已通过的语言。${hasAccepted ? '已通过的代码也必须原样保留。' : ''}仍然只输出完整 JSON，遵守同样的代码和注释风格规范。`
+请根据判题反馈修正未通过的代码，已通过的代码必须保持原样，不要改动已通过的语言。${hasAccepted ? '已通过语言的代码（包括已补充的注释）保持不动，不要改写。' : ''}仍然只输出完整 JSON，遵守同样的代码和注释风格规范。`
   }
   return [
     { role: 'system', content: sys },

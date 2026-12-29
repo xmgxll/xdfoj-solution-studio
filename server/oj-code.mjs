@@ -1,4 +1,6 @@
 // 查找当前教师账号已通过题目的代码：优先团队训练上下文，再题库最近通过代码
+import { stripSubmissionMeta } from './ai-reuse.mjs'
+
 const normOjId = (v) => String(v || '').trim().toUpperCase()
 const isAuthErr = (e) => e?.code === 'OJ_AUTH' || e?.statusCode === 401
 
@@ -41,7 +43,7 @@ export function createOjCodeFinder({ ojRequest }) {
       const d = await ojRequest('/get-submission-detail', { params: { submitId: sid } }, 12000)
       const sd = d?.submission || d?.record || d || {}
       if (Number(sd.status) !== 0) return null
-      const code = String(sd.code || '')
+      const code = stripSubmissionMeta(sd.code)
       if (!code.trim()) return null
       return {
         code,
@@ -109,7 +111,7 @@ export function createOjCodeFinder({ ojRequest }) {
     // 题库最近通过代码（OJ 自带接口）
     try {
       const data = await ojRequest('/get-last-ac-code', { params: { pid } }, 15000)
-      const code = String(data?.code || '')
+      const code = stripSubmissionMeta(data?.code)
       if (code.trim()) {
         return {
           found: true,

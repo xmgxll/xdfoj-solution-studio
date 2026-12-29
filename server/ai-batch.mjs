@@ -3,6 +3,7 @@ import fsp from 'node:fs/promises'
 import path from 'node:path'
 import { randomBytes } from 'node:crypto'
 import { buildMessages, checkStyle, parseDraftText } from './ai-settings.mjs'
+import { checkReusedCode, stripSubmissionMeta } from './ai-reuse.mjs'
 
 const nowIso = () => new Date().toISOString()
 function uid(prefix) { return `${prefix}-${Date.now().toString(36)}-${randomBytes(3).toString('hex')}` }
@@ -34,6 +35,15 @@ export function createAiBatch({ dataDir, settings, judge, store, codeFinder = nu
           it.status = 'queued'
           it.error = ''
           changed = true
+        }
+        // 历史任务里复用代码末尾的提交信息注释一并清掉
+        const langKey = it.acceptedCodeSource?.languageKey
+        if (langKey && Array.isArray(it.draft?.codes)) {
+          const codeObj = it.draft.codes.find((c) => c.lang === langKey)
+          if (codeObj?.code) {
+            const clean = stripSubmissionMeta(codeObj.code)
+            if (clean !== codeObj.code) { codeObj.code = clean; changed = true }
+          }
         }
       }
     }
@@ -91,13 +101,29 @@ export function createAiBatch({ dataDir, settings, judge, store, codeFinder = nu
     return ''
   }
 
-  async function generateDraftWithRetry(task, problem, style, repair, languages, { prefillCodes = {}, acceptedCode = null } = {}) {
+  async function generateDraftWithRetry(task, problem, style, repair, languages, { prefillCodes = {}, acceptedCode = null, validateAccepted = false } = {}) {
     let messages = buildMessages({ problem, style, languages, repair, extraPrompt: task.extraPrompt || '', acceptedCode })
     let lastErr = null
-    for (let attempt = 0; attempt < 2; attempt++) {
+    const maxAttempts = validateAccepted && acceptedCode?.matchedLang ? 3 : 2
+    for (let attempt = 0; attempt < maxAttempts; attempt++) {
       const { text, provider } = await settings.callWithFallback(task.providerMode, messages)
       try {
         const draft = parseDraftText(text, languages, prefillCodes)
+        if (validateAccepted && acceptedCode?.matchedLang) {
+          const m = acceptedCode.matchedLang
+          const codeObj = draft.codes.find((c) => c.lang === m)
+          const check = checkReusedCode(acceptedCode.code, codeObj?.code || '', m)
+          if (!check.ok) {
+            lastErr = new Error('复用代码不符合要求：' + check.reason)
+            messages = [
+              ...messages,
+              { role: 'assistant', content: String(text).slice(0, 4000) },
+              { role: 'user', content: `上一次输出里的 ${langLabel(m)} 复用代码不符合要求：${check.reason}。请保持已通过代码的语句、结构和逻辑完全不变，只按注释规范在代码行尾补充中文注释，不要保留或新增任何提交信息注释，也不要改动其他代码内容。重新只输出完整合法 JSON。` }
+            ]
+            continue
+          }
+          if (codeObj && codeObj.code !== check.code) codeObj.code = check.code
+        }
         return { draft, provider, raw: text }
       } catch (e) {
         lastErr = e
@@ -135,7 +161,7 @@ export function createAiBatch({ dataDir, settings, judge, store, codeFinder = nu
       codes: (item.draft.codes || []).map((c) => ({
         id: 'code-' + randomBytes(8).toString('hex'),
         lang: c.lang,
-        code: c.code
+        code: stripSubmissionMeta(c.code)
       })),
       notes: item.draft.notes || '',
       includeNotesInPdf: false,
@@ -186,6 +212,7 @@ export function createAiBatch({ dataDir, settings, judge, store, codeFinder = nu
       }
 
       const fixedCodes = {}
+      const reusedCodes = {}
       let acceptedCode = null
       if (codeFinder?.findAcceptedCode) {
         try {
@@ -196,32 +223,35 @@ export function createAiBatch({ dataDir, settings, judge, store, codeFinder = nu
             groupId: task.groupId || 0
           })
           if (found?.found && found.code) {
-            const key = ojLangKey(found.language)
-            const matched = key && probInfo.languages[key] && targetLanguages.includes(key) ? key : ''
-            const sourceLabel = found.sourceLabel || (found.source === 'training' ? '团队训练' : '题库')
-            acceptedCode = {
-              source: found.source,
-              sourceLabel,
-              code: found.code,
-              language: found.language || '',
-              submitId: found.submitId || '',
-              submitTime: found.submitTime || '',
-              gid: found.gid || 0,
-              tid: found.tid || null,
-              matchedLang: matched
+            const cleanReuseCode = stripSubmissionMeta(found.code)
+            if (cleanReuseCode.trim()) {
+              const key = ojLangKey(found.language)
+              const matched = key && probInfo.languages[key] && targetLanguages.includes(key) ? key : ''
+              const sourceLabel = found.sourceLabel || (found.source === 'training' ? '团队训练' : '题库')
+              acceptedCode = {
+                source: found.source,
+                sourceLabel,
+                code: cleanReuseCode,
+                language: found.language || '',
+                submitId: found.submitId || '',
+                submitTime: found.submitTime || '',
+                gid: found.gid || 0,
+                tid: found.tid || null,
+                matchedLang: matched
+              }
+              item.acceptedCodeSource = {
+                source: acceptedCode.source,
+                sourceLabel,
+                submitId: acceptedCode.submitId,
+                language: acceptedCode.language,
+                languageKey: matched,
+                submitTime: acceptedCode.submitTime,
+                gid: acceptedCode.gid || null,
+                tid: acceptedCode.tid || null
+              }
+              appendLog(item, `找到已通过代码：${sourceLabel}${acceptedCode.submitId ? ' · 提交 #' + acceptedCode.submitId : ''}（${acceptedCode.language || '未知语言'}）${matched ? '，复用 ' + langLabel(matched) + ' 代码' : '，作为参考'}`)
+              if (matched) fixedCodes[matched] = cleanReuseCode
             }
-            item.acceptedCodeSource = {
-              source: acceptedCode.source,
-              sourceLabel,
-              submitId: acceptedCode.submitId,
-              language: acceptedCode.language,
-              languageKey: matched,
-              submitTime: acceptedCode.submitTime,
-              gid: acceptedCode.gid || null,
-              tid: acceptedCode.tid || null
-            }
-            appendLog(item, `找到已通过代码：${sourceLabel}${acceptedCode.submitId ? ' · 提交 #' + acceptedCode.submitId : ''}（${acceptedCode.language || '未知语言'}）${matched ? '，复用 ' + langLabel(matched) + ' 代码' : '，作为参考'}`)
-            if (matched) fixedCodes[matched] = found.code
           }
         } catch (e) {
           appendLog(item, '查找已通过代码失败：' + (e?.message || e))
@@ -264,13 +294,27 @@ export function createAiBatch({ dataDir, settings, judge, store, codeFinder = nu
           feedback: feedbackText(verification, targetLanguages),
           draft
         }
+        const frozenLang = acceptedCode?.matchedLang || ''
+        const roundAccepted = acceptedCode
+          ? { ...acceptedCode, code: (frozenLang && reusedCodes[frozenLang]) || acceptedCode.code }
+          : null
+        const roundPrefill = { ...fixedCodes, ...reusedCodes }
         const { draft: generated, provider } = await generateDraftWithRetry(task, probInfo.problem, style, repair, targetLanguages, {
-          prefillCodes: fixedCodes,
-          acceptedCode
+          prefillCodes: roundPrefill,
+          acceptedCode: roundAccepted,
+          validateAccepted: !!frozenLang && !reusedCodes[frozenLang]
         })
         lastProvider = `${provider.name}${provider.model ? ' · ' + provider.model : (provider.command ? ' · ' + provider.command : '')}`
-        // 已通过的语言强制使用通过代码或保留上一轮代码
+        if (frozenLang && !reusedCodes[frozenLang]) {
+          const commented = generated.codes.find((c) => c.lang === frozenLang)?.code
+          if (commented) {
+            reusedCodes[frozenLang] = commented
+            appendLog(item, `已复用${acceptedCode.sourceLabel}通过代码并补充中文注释`)
+          }
+        }
+        // 已通过的语言保留校验通过的带注释复用代码；后续修复轮也固定不变
         const nextCodes = generated.codes.map((c) => {
+          if (reusedCodes[c.lang]) return { ...c, code: reusedCodes[c.lang] }
           if (fixedCodes[c.lang]) return { ...c, code: fixedCodes[c.lang] }
           if (verification?.[c.lang]?.accepted) {
             const prev = (draft?.codes || []).find((x) => x.lang === c.lang)
@@ -281,7 +325,7 @@ export function createAiBatch({ dataDir, settings, judge, store, codeFinder = nu
         draft = { ...generated, codes: nextCodes }
         item.draft = draft
         item.providerUsed = lastProvider
-        const styleLangs = targetLanguages.filter((l) => !fixedCodes[l])
+        const styleLangs = targetLanguages.filter((l) => !reusedCodes[l] && !fixedCodes[l])
         item.styleWarnings = checkStyle(draft, styleLangs)
         if (item.styleWarnings.length) appendLog(item, '风格检查提示：' + item.styleWarnings.join('；'))
         else appendLog(item, `${Object.keys(fixedCodes).length ? 'AI 已补全' : 'AI 已生成'}第 ${round + 1} 版题解（${lastProvider}）`)
