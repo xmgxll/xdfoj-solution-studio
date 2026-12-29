@@ -505,7 +505,7 @@ onBeforeUnmount(() => {
                   <td class="time-cell">{{ p.updatedAt ? fmtTime(p.updatedAt) : '—' }}</td>
                   <td>
                     <span class="sol-tag" :class="hasSolOf(p) ? 'has' : 'none'">
-                      {{ hasSolOf(p) ? '已写 ' + ((solutionsByProblem.get(p.id) || []).length) + ' 个解法' : '未写' }}
+                      {{ hasSolOf(p) ? ((solutionsByProblem.get(p.id) || []).length) + ' 个题解' : '未写' }}
                     </span>
                   </td>
                   <td @click.stop>

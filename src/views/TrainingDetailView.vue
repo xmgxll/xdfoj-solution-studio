@@ -546,7 +546,7 @@ watch(tid, (v, old) => {
                     </td>
                     <td>
                       <span class="sol-tag" :class="r.solutionCount ? 'has' : 'none'">
-                        {{ r.solutionCount ? '已写 ' + r.solutionCount + ' 个解法' : '未写' }}
+                        {{ r.solutionCount ? r.solutionCount + ' 个题解' : '未写' }}
                       </span>
                     </td>
                     <td>
