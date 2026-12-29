@@ -434,16 +434,12 @@ watch(tid, (v, old) => {
 
       <!-- 未解锁：锁定占位页（密码在弹窗中输入） -->
       <div v-if="!hasAccess" class="card tk-locked">
-        <div class="tk-gate-icon"><Icon name="lock" :size="28" /></div>
-        <h2>该训练已加密</h2>
-        <p class="tk-locked-sub">「{{ training.title }}」是{{ authInfo.label }}，输入密码后查看简介与题目</p>
+        <div class="tk-gate-icon"><Icon name="lock" :size="22" /></div>
+        <h2>需要训练密码</h2>
+        <p class="tk-locked-sub">输入密码后查看训练内容</p>
         <button class="tm-btn tm-btn-primary tk-locked-btn" type="button" @click="openPasswordModal">
-          <Icon name="lock" :size="15" /> 输入训练密码
+          <Icon name="lock" :size="14" /> 输入密码
         </button>
-        <div class="tk-gate-hint tk-locked-hint">
-          <Icon name="info" :size="15" />
-          <span>验证后记住权限，下次不用再输</span>
-        </div>
       </div>
 
       <!-- 已解锁：简介 + 题目 -->
@@ -577,34 +573,42 @@ watch(tid, (v, old) => {
       <div v-if="showPasswordModal" class="modal-mask" @mousedown="onPwMask">
         <div class="pw-modal" role="dialog" aria-modal="true" aria-labelledby="pw-modal-title">
           <button class="pw-close" type="button" aria-label="关闭" :disabled="gateLoading" @click="closePasswordModal">
-            <Icon name="x" :size="18" />
+            <Icon name="x" :size="16" />
           </button>
-          <div class="pw-icon"><Icon name="lock" :size="23" /></div>
-          <h3 id="pw-modal-title" class="pw-title">输入训练密码</h3>
-          <p class="pw-sub">输入教练给的密码</p>
+          <div class="pw-head">
+            <div class="pw-icon"><Icon name="lock" :size="20" /></div>
+            <h3 id="pw-modal-title" class="pw-title">输入训练密码</h3>
+          </div>
           <form class="pw-form" @submit.prevent="submitPassword">
             <div class="pw-field" :class="{ err: !!gateError }">
-              <Icon name="lock" :size="18" />
+              <Icon name="lock" :size="16" />
               <input
                 ref="pwInput"
                 v-model="password"
                 :type="showPassword ? 'text' : 'password'"
                 name="training-password"
-                placeholder="输入训练密码"
+                placeholder="训练密码"
                 autocomplete="off"
                 :disabled="gateLoading"
                 aria-label="团队训练密码"
               />
-              <button type="button" class="pw-eye" tabindex="-1" @click="showPassword = !showPassword">{{ showPassword ? '隐藏' : '显示' }}</button>
+              <button
+                type="button"
+                class="pw-eye"
+                :aria-label="showPassword ? '隐藏密码' : '显示密码'"
+                :title="showPassword ? '隐藏密码' : '显示密码'"
+                @click="showPassword = !showPassword"
+              >
+                <Icon :name="showPassword ? 'eye-off' : 'eye'" :size="18" />
+              </button>
             </div>
             <div v-if="gateError" class="pw-err" role="alert"><Icon name="alert-circle" :size="15" /> {{ gateError }}</div>
             <button class="pw-submit" type="submit" :disabled="gateLoading">
               <span v-if="gateLoading" class="spin"></span>
-              <span>{{ gateLoading ? '验证中…' : '验证并进入' }}</span>
-              <Icon v-if="!gateLoading" name="arrow-right" :size="17" />
+              <span>{{ gateLoading ? '验证中…' : '进入训练' }}</span>
+              <Icon v-if="!gateLoading" name="arrow-right" :size="15" />
             </button>
           </form>
-          <p class="pw-hint">验证后记住权限，下次不用再输</p>
         </div>
       </div>
     </Teleport>
@@ -698,36 +702,31 @@ watch(tid, (v, old) => {
 .tk-hero-stats span { font-size: 11.5px; color: #8b97a9; }
 
 /* ---------- 未解锁占位与训练密码弹窗 ---------- */
-.tk-locked { max-width: 560px; margin: 34px auto 0; padding: 34px 36px 30px; border-radius: 22px; border: 1px solid #e7edf5; background: #fff; text-align: center; }
-.tk-gate-icon { width: 64px; height: 64px; border-radius: 20px; margin: 0 auto 16px; display: flex; align-items: center; justify-content: center; flex-shrink: 0; color: var(--primary); background: var(--primary-50); }
-.tk-locked h2 { margin: 0 0 8px; font-size: 20px; font-weight: 800; color: #17233d; }
-.tk-locked-sub { margin: 0 auto 22px; font-size: 13.5px; line-height: 1.75; color: #6e7d93; max-width: 440px; }
-.tk-locked-btn { height: 42px; padding: 0 20px; font-size: 14px; border-radius: 11px; }
-.tk-locked-hint { max-width: 460px; margin-left: auto; margin-right: auto; }
-.tk-gate-hint { display: flex; align-items: flex-start; gap: 7px; text-align: left; padding: 10px 12px; border-radius: 10px; background: #f6f9ff; color: #7688a3; font-size: 12px; line-height: 1.65; }
-.tk-gate-hint :deep(svg) { flex-shrink: 0; margin-top: 2px; color: #6f8fd8; }
-.pw-modal { position: relative; width: min(440px, 100%); box-sizing: border-box; padding: 28px 32px 24px; border-radius: 22px; background: #fff; box-shadow: 0 24px 64px rgba(15, 23, 42, .22); animation: modal-in .18s ease-out; }
-.pw-close { position: absolute; top: 18px; right: 18px; width: 32px; height: 32px; border: none; border-radius: 10px; background: #f4f6fa; color: #7a879b; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; transition: background .15s, color .15s; }
+.tk-locked { max-width: 400px; margin: 28px auto 0; padding: 26px 28px 24px; border-radius: 18px; border: 1px solid #e7edf5; background: #fff; text-align: center; }
+.tk-gate-icon { width: 46px; height: 46px; border-radius: 14px; margin: 0 auto 12px; display: flex; align-items: center; justify-content: center; flex-shrink: 0; color: var(--primary); background: var(--primary-50); }
+.tk-locked h2 { margin: 0 0 6px; font-size: 18px; font-weight: 800; line-height: 1.4; color: #17233d; }
+.tk-locked-sub { margin: 0 auto 18px; font-size: 13px; line-height: 1.5; color: #6e7d93; }
+.tk-locked-btn { height: 38px; padding: 0 18px; font-size: 13.5px; border-radius: 10px; }
+.pw-modal { position: relative; width: min(380px, 100%); box-sizing: border-box; padding: 22px 24px 20px; border-radius: 18px; background: #fff; box-shadow: 0 20px 48px rgba(15, 23, 42, .20); animation: modal-in .18s ease-out; }
+.pw-close { position: absolute; top: 14px; right: 14px; width: 30px; height: 30px; border: none; border-radius: 9px; background: #f4f6fa; color: #7a879b; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; transition: background .15s, color .15s; }
 .pw-close:hover { background: #ebeff5; color: #3b4a62; }
 .pw-close:disabled { opacity: .5; cursor: default; }
-.pw-icon { width: 48px; height: 48px; border-radius: 14px; display: flex; align-items: center; justify-content: center; color: var(--primary); background: var(--primary-50, #eef3ff); }
-.pw-title { margin: 15px 0 0; font-size: 24px; font-weight: 800; color: #14213d; line-height: 1.3; letter-spacing: .2px; }
-.pw-sub { margin: 5px 0 0; font-size: 14px; line-height: 1.55; color: #66758a; }
-.pw-form { margin-top: 15px; display: flex; flex-direction: column; gap: 10px; }
-.pw-field { display: flex; align-items: center; gap: 9px; height: 50px; padding: 0 13px 0 15px; border-radius: 13px; border: 1.5px solid #d7e1f0; background: #fff; color: #7d8da5; transition: border-color .15s, box-shadow .15s; }
+.pw-head { display: flex; align-items: center; gap: 12px; padding-right: 32px; }
+.pw-icon { width: 40px; height: 40px; border-radius: 12px; flex-shrink: 0; display: flex; align-items: center; justify-content: center; color: var(--primary); background: var(--primary-50, #eef3ff); }
+.pw-title { margin: 0; font-size: 18px; font-weight: 800; color: #17233d; line-height: 1.35; }
+.pw-form { margin-top: 16px; display: flex; flex-direction: column; gap: 12px; }
+.pw-field { display: flex; align-items: center; gap: 8px; height: 44px; padding: 0 9px 0 13px; border-radius: 11px; border: 1.5px solid #d7e1f0; background: #fff; color: #7d8da5; transition: border-color .15s, box-shadow .15s; }
 .pw-field:focus-within { border-color: var(--primary); box-shadow: 0 0 0 3px rgba(61, 99, 245, .1); }
 .pw-field.err { border-color: #f0a0a0; background: #fffafa; }
-.pw-field input { flex: 1; min-width: 0; height: 100%; border: none; outline: none; background: transparent; font-size: 15px; color: #17233d; }
+.pw-field input { flex: 1; min-width: 0; height: 100%; border: none; outline: none; background: transparent; font-size: 14px; color: #17233d; }
 .pw-field input::placeholder { color: #9aa8bb; }
-.pw-eye { border: none; background: none; color: #5f6f86; font-size: 13px; font-weight: 700; cursor: pointer; padding: 6px 2px; }
-.pw-eye:hover { color: var(--primary); }
+.pw-eye { width: 30px; height: 30px; flex: none; padding: 0; border: none; border-radius: 8px; background: transparent; color: #6b7a90; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; transition: background .15s, color .15s; }
+.pw-eye:hover { background: #F2F6FF; color: var(--primary); }
 .pw-err { display: flex; align-items: center; gap: 6px; margin-top: -2px; color: #c22f2f; font-size: 13px; font-weight: 600; text-align: left; }
-.pw-submit { width: 100%; height: 46px; border: none; border-radius: 12px; background: var(--primary); color: #fff; font-size: 15.5px; font-weight: 700; display: inline-flex; align-items: center; justify-content: center; gap: 7px; cursor: pointer; transition: background .15s; }
+.pw-submit { width: 100%; height: 42px; border: none; border-radius: 11px; background: var(--primary); color: #fff; font-size: 14.5px; font-weight: 700; display: inline-flex; align-items: center; justify-content: center; gap: 6px; cursor: pointer; transition: background .15s; }
 .pw-submit:hover { background: #3155e8; }
 .pw-submit:disabled { opacity: .72; cursor: default; }
 .pw-submit .spin { border-color: rgba(255, 255, 255, .35); border-top-color: #fff; }
-.pw-hint { margin: 11px 0 0; font-size: 12.5px; line-height: 1.55; color: #96a2b4; }
-.tk-gate-hint :deep(svg) { flex-shrink: 0; margin-top: 2px; color: #6f8fd8; }
 
 /* ---------- 简介 ---------- */
 .tk-desc-card { border-radius: 18px; padding: 18px 22px; border: 1px solid #e7edf5; background: #fff; margin-bottom: 16px; }
@@ -832,14 +831,18 @@ watch(tid, (v, old) => {
   .tk-toolbar { flex-direction: column; align-items: stretch; }
   .tk-actions { align-self: flex-start; flex-wrap: wrap; }
   .tk-export-btn { align-self: flex-start; }
-  .tk-locked { padding: 26px 20px 24px; margin-top: 12px; }
+  .tk-locked { padding: 22px 18px 20px; margin-top: 14px; }
 }
 @media (max-width: 760px) {
   .tk-hero-main { align-items: flex-start; }
   .tk-hero-icon { width: 48px; height: 48px; border-radius: 13px; }
   .tk-title-row h1 { font-size: 18px; }
-  .pw-modal { padding: 24px 22px 22px; border-radius: 20px; }
-  .pw-close { top: 14px; right: 14px; }
-  .pw-title { font-size: 22px; }
+  .pw-modal { padding: 20px 18px 18px; border-radius: 16px; }
+  .pw-close { top: 12px; right: 12px; width: 28px; height: 28px; }
+  .pw-head { gap: 10px; }
+  .pw-head .pw-icon { width: 36px; height: 36px; border-radius: 10px; }
+  .pw-title { font-size: 17px; }
+  .pw-field { height: 42px; }
+  .pw-submit { height: 40px; }
 }
 </style>
