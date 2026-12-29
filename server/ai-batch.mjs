@@ -87,7 +87,7 @@ export function createAiBatch({ dataDir, settings, judge, store }) {
   }
 
   async function generateDraftWithRetry(task, problem, style, repair) {
-    let messages = buildMessages({ problem, style, languages: task.languages, repair })
+    let messages = buildMessages({ problem, style, languages: task.languages, repair, extraPrompt: task.extraPrompt || '' })
     let lastErr = null
     for (let attempt = 0; attempt < 2; attempt++) {
       const { text, provider } = await settings.callWithFallback(task.providerMode, messages)
@@ -337,12 +337,13 @@ export function createAiBatch({ dataDir, settings, judge, store }) {
     running.set(taskId, p)
   }
 
-  async function createTask({ problemIds = [], styleId = '', providerMode = 'auto', languages = ['cpp', 'python'], maxFixAttempts = 2, autoAdopt = true } = {}) {
+  async function createTask({ problemIds = [], styleId = '', providerMode = 'auto', languages = ['cpp', 'python'], maxFixAttempts = 2, autoAdopt = true, extraPrompt = '' } = {}) {
     await load()
     const ids = [...new Set((Array.isArray(problemIds) ? problemIds : []).map(String).filter(Boolean))]
     if (!ids.length) throw Object.assign(new Error('请先选择题号'), { statusCode: 400 })
     const langs = (Array.isArray(languages) ? languages : []).filter((l) => l === 'cpp' || l === 'python')
     if (!langs.length) throw Object.assign(new Error('至少选择一种语言'), { statusCode: 400 })
+    const promptText = String(extraPrompt ?? '').trim().slice(0, 2000)
     const raw = await settings.loadRaw()
     const style = raw.styles.find((s) => s.id === styleId) || raw.styles[0]
     if (!style) throw Object.assign(new Error('没有可用的风格模板'), { statusCode: 400 })
@@ -385,6 +386,7 @@ export function createAiBatch({ dataDir, settings, judge, store }) {
       languages: langs,
       maxFixAttempts: Math.min(3, Math.max(0, Number(maxFixAttempts) || 0)),
       autoAdopt: autoAdopt !== false,
+      extraPrompt: promptText,
       pauseRequested: false,
       cancelRequested: false,
       items

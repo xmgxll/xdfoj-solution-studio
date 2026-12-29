@@ -213,6 +213,7 @@ async function removeStyle() {
 const form = reactive({
   styleId: '',
   providerMode: 'auto',
+  extraPrompt: '',
   languages: ['cpp', 'python'],
   maxFixAttempts: 2,
   autoAdopt: true
@@ -243,6 +244,7 @@ async function startBatch() {
       problemIds: [...state.selectedIds],
       styleId: form.styleId,
       providerMode: form.providerMode,
+      extraPrompt: form.extraPrompt.trim(),
       languages: [...form.languages],
       maxFixAttempts: Number(form.maxFixAttempts) || 0,
       autoAdopt: form.autoAdopt
@@ -487,6 +489,17 @@ onBeforeUnmount(() => { if (pollTimer) clearInterval(pollTimer) })
               </select>
             </div>
           </div>
+          <div class="field prompt-field">
+            <label>补充提示词（可选）</label>
+            <textarea
+              v-model="form.extraPrompt"
+              class="textarea prompt-ta"
+              rows="3"
+              maxlength="2000"
+              placeholder="例如：用队列模拟，思路讲得适合刚学循环的学生"
+            ></textarea>
+            <div class="field-tip">和题目一起发给 AI，可写思路方向、讲法或易错点要求</div>
+          </div>
           <div class="opt-block">
             <div class="field-label">生成语言</div>
             <div class="lang-row">
@@ -553,6 +566,7 @@ onBeforeUnmount(() => { if (pollTimer) clearInterval(pollTimer) })
               <div class="row wrap task-meta-row">
                 <span class="badge" :class="taskBadgeClass(task)">{{ taskStatusLabel(task) }}</span>
                 <b class="task-name">{{ task.items.length }} 道题</b>
+                <span v-if="task.extraPrompt" class="badge b-gray" :title="task.extraPrompt">含提示词</span>
                 <span class="muted small">{{ fmtTime(task.createdAt) }} · {{ task.styleName || '风格模板' }} · {{ task.autoAdopt ? 'AC 自动入库' : 'AC 后手动入库' }}</span>
               </div>
               <div class="task-stats">
@@ -827,6 +841,10 @@ onBeforeUnmount(() => { if (pollTimer) clearInterval(pollTimer) })
           <b>风格检查提示</b>
           <ul><li v-for="(w, i) in detailItem.styleWarnings" :key="i">{{ w }}</li></ul>
         </div>
+        <div v-if="detailTask?.extraPrompt" class="draft-block prompt-view">
+          <div class="draft-label">补充提示词</div>
+          <pre class="draft-text">{{ detailTask.extraPrompt }}</pre>
+        </div>
 
         <div class="verif-grid">
           <div v-for="lang in (detailTask?.languages || [])" :key="lang" class="verif-card">
@@ -917,6 +935,9 @@ onBeforeUnmount(() => { if (pollTimer) clearInterval(pollTimer) })
 
 .form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-bottom: 12px; }
 .ai-page .field { min-width: 0; }
+.prompt-field { margin-bottom: 12px; }
+.prompt-ta { min-height: 76px; resize: vertical; line-height: 1.6; }
+.prompt-view { margin-bottom: 12px; }
 .opt-block { margin-bottom: 12px; }
 .lang-row { display: flex; gap: 8px; margin-top: 6px; flex-wrap: wrap; }
 .lang-card {

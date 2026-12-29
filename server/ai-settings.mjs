@@ -491,7 +491,7 @@ export function parseDraftText(text, languages) {
 function bulletList(list) {
   return (list || []).length ? list.map((x) => `- ${x}`).join('\n') : '- 无特别要求'
 }
-export function buildMessages({ problem, style, languages = ['cpp', 'python'], repair = null }) {
+export function buildMessages({ problem, style, languages = ['cpp', 'python'], repair = null, extraPrompt = '' }) {
   const langNames = languages.map((l) => l === 'cpp' ? 'C++14' : l === 'python' ? 'Python 3' : l).join(' 和 ')
   const sys = `你是一位信息学竞赛教练，负责为新东方 OJ 编写课堂题解。请根据题目和以下风格标准生成一份完整题解。
 
@@ -517,6 +517,7 @@ ${style.pythonExample ? `\n【Python 3 标准风格示例】\n${style.pythonExam
 本次需要生成的语言：${langNames}。不需要的语言可以给空字符串，但需要的语言代码必须完整、可直接编译运行并通过题目。
 代码必须严格遵守上面的代码风格与注释规范，C++ 必须使用 C++14 标准。`
   const samples = (problem.samples || []).slice(0, 5).map((s, i) => `样例 ${i + 1} 输入：\n${s.input}\n样例 ${i + 1} 输出：\n${s.output}`).join('\n\n')
+  const extra = str(extraPrompt).slice(0, 2000)
   let user = `【题目】${problem.ojId || ''} ${problem.title || ''}
 【难度】${problem.difficulty || '未标注'}
 【标签】${(problem.tags || []).join('、') || '无'}
@@ -537,7 +538,11 @@ ${samples ? '【样例】\n' + samples : ''}
 【提示】
 ${problem.hint || '（无）'}
 
-请生成整道题的题解包，包含解题思路、复杂度、易错点和 ${langNames} 参考代码。`
+请生成整道题的题解包，包含解题思路、复杂度、易错点和 ${langNames} 参考代码。${extra ? `
+
+【老师补充提示词】
+${extra}
+以上补充要求与题目一起生效，生成和修复时都要遵守；但不能改变要求的 JSON 输出格式、代码语言版本与代码/注释风格规范。` : ''}`
   if (repair) {
     const failed = Object.entries(repair.verification || {}).filter(([, v]) => v && !v.accepted)
       .map(([l, v]) => `- ${l === 'cpp' ? 'C++14' : 'Python 3'}：${v.verdict} ${v.verdictLabel || ''}${v.detail ? '（' + v.detail + '）' : ''}`).join('\n')
