@@ -470,7 +470,7 @@ onBeforeUnmount(() => {
                   <th>难度</th>
                   <th>知识点</th>
                   <th>更新时间</th>
-                  <th>题解状态</th>
+                  <th>题解</th>
                   <th>操作</th>
                 </tr>
               </thead>
