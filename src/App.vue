@@ -30,8 +30,8 @@ async function loadAppData() {
 }
 
 function navActive(key) {
-  if (key === 'problems') return route.name === 'problems'
-  if (key === 'teams') return route.name === 'teams' || route.name === 'teamDetail' || route.name === 'teamTraining'
+  if (key === 'problems') return route.name === 'problems' || route.name === 'edit'
+  if (key === 'teams') return ['teams', 'teamDetail', 'teamTraining', 'teamContest'].includes(route.name)
   if (key === 'export') return route.name === 'export'
   if (key === 'ai') return route.name === 'ai'
   if (key === 'settings') return route.name === 'settings'

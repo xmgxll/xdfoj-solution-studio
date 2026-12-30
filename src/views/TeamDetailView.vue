@@ -121,6 +121,13 @@ async function loadTab(key, page) {
 
 function switchTab(key) {
   activeTab.value = key
+  const current = String(route.query.tab || 'home')
+  if (current !== key) {
+    const query = { ...route.query }
+    if (key === 'home') delete query.tab
+    else query.tab = key
+    router.replace({ query })
+  }
   if (key !== 'home' && !loadedOnce[key] && !tabLoading[key]) loadTab(key, 1)
 }
 
@@ -625,7 +632,8 @@ watch(() => route.query.tab, (v) => {
 @media (max-width: 760px) {
   .td-hero-body { flex-wrap: wrap; padding-bottom: 4px; }
   .td-brief-row { flex-direction: column; align-items: flex-start; gap: 6px; padding-top: 10px; }
-  .td-members { grid-template-columns: 1fr; }
+  .td-members { grid-template-columns: minmax(0, 1fr); }
+  .td-member { min-width: 0; }
   .td-training, .td-contest { flex-direction: column; align-items: stretch; }
   .td-ext-btn { align-self: flex-start; }
   .td-contest-actions { align-self: flex-start; }

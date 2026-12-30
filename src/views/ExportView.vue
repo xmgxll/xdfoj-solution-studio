@@ -228,7 +228,7 @@ function removeFromExport(p) {
   delete blocks[p.id]
   toast(`已移出「${label}」`)
   if (selectedProblems.value.length) schedulePreview()
-  else { previewing.value = false; pageCount.value = 0 }
+  else resetPreviewState()
 }
 function clearAllSelected() {
   const prevIds = selectedProblems.value.map((p) => p.id)
@@ -289,6 +289,12 @@ const chosenCount = computed(() => {
     }
   }
   return n
+})
+const emptyContent = computed(() => selectedProblems.value.length > 0 && chosenCount.value === 0)
+const pageSummary = computed(() => {
+  if (!selectedProblems.value.length) return '共 0 页'
+  if (emptyContent.value) return '未选内容'
+  return pageCount.value ? `共 ${pageCount.value} 页` : '页数计算中…'
 })
 
 function setCodeLang(lang) {
@@ -439,8 +445,19 @@ let autoTimer = null
 let fallbackTimer = null
 let lastJobJson = ''
 
+function resetPreviewState() {
+  clearTimeout(autoTimer)
+  clearTimeout(fallbackTimer)
+  previewing.value = false
+  previewReady.value = false
+  pageCount.value = 0
+}
+
 function refreshPreview() {
-  if (!selectedProblems.value.length) return
+  if (!selectedProblems.value.length || emptyContent.value) {
+    resetPreviewState()
+    return
+  }
   const job = buildJob()
   lastJobJson = JSON.stringify(job)
   writeLS('printJob', job)
@@ -459,10 +476,14 @@ function refreshPreview() {
 }
 
 function schedulePreview() {
-  if (!selectedProblems.value.length) return
+  if (!selectedProblems.value.length || emptyContent.value) {
+    resetPreviewState()
+    return
+  }
   previewing.value = true
   clearTimeout(autoTimer)
   autoTimer = setTimeout(() => {
+    if (!selectedProblems.value.length || emptyContent.value) { resetPreviewState(); return }
     if (JSON.stringify(buildJob()) === lastJobJson && previewReady.value) { previewing.value = false; return }
     refreshPreview()
   }, 650)
@@ -474,6 +495,7 @@ function onMessage(e) {
   if (e.origin !== window.location.origin) return
   const d = e.data || {}
   if (d.type === 'paged-ready') {
+    if (!selectedProblems.value.length || emptyContent.value) return
     clearTimeout(fallbackTimer)
     previewing.value = false
     previewReady.value = true
@@ -488,7 +510,7 @@ function onMessage(e) {
 /* ---------- 导出 PDF ---------- */
 
 function exportPdf() {
-  if (!selectedProblems.value.length) return
+  if (!selectedProblems.value.length || emptyContent.value) return
   const job = buildJob()
   writeLS('printJob', job)
   const history = readLS('studio:exportHistory', [])
@@ -538,10 +560,10 @@ onBeforeUnmount(() => {
         <span class="sel-pill">已选 <b>{{ selectedProblems.length }}</b> 题</span>
         <button v-if="missingSolutionIds.length" class="btn ai-entry" type="button" @click="goAiFill"><Icon name="sparkles" :size="15" /> AI 补全题解 <span class="ai-count">{{ missingSolutionIds.length }}</span></button>
         <button class="btn" type="button" :disabled="!selectedProblems.length" @click="openPresetModal"><Icon name="save" :size="15" /> 存为预设</button>
-        <button class="btn btn-soft" type="button" :disabled="!selectedProblems.length || previewing" @click="refreshPreview">
+        <button class="btn btn-soft" type="button" :disabled="!selectedProblems.length || previewing || emptyContent" @click="refreshPreview">
           <span v-if="previewing" class="spin"></span><Icon v-else name="refresh" :size="15" /> 刷新预览
         </button>
-        <button class="btn btn-primary" type="button" :disabled="!selectedProblems.length" @click="exportPdf"><Icon name="download" :size="16" /> 导出 PDF</button>
+        <button class="btn btn-primary" type="button" :disabled="!selectedProblems.length || emptyContent" @click="exportPdf"><Icon name="download" :size="16" /> 导出 PDF</button>
       </div>
     </div>
 
@@ -564,7 +586,7 @@ onBeforeUnmount(() => {
       <div class="grow"></div>
       <div class="steps-meta">
         <span><Icon name="layers" :size="14" /> 已选 {{ chosenCount }} 个内容块</span>
-        <span><Icon name="file-text" :size="14" /> {{ pageCount ? `共 ${pageCount} 页` : '页数计算中…' }}</span>
+        <span><Icon name="file-text" :size="14" /> {{ pageSummary }}</span>
       </div>
     </div>
 
@@ -701,24 +723,32 @@ onBeforeUnmount(() => {
         <div class="pv-head">
           <div>
             <div class="card-title">A4 讲义预览</div>
-            <div class="card-sub">{{ layout.lectureTitle }} · {{ pageCount ? `共 ${pageCount} 页` : '排版中…' }}</div>
+            <div class="card-sub">{{ layout.lectureTitle }} · {{ emptyContent ? '未选内容' : (pageCount ? `共 ${pageCount} 页` : '排版中…') }}</div>
           </div>
           <div class="row" style="gap: 8px">
             <span class="pv-tip">按 A4 尺寸预览</span>
-            <button class="btn btn-icon btn-ghost" type="button" title="刷新预览" @click="refreshPreview"><Icon name="refresh" :size="16" /></button>
+            <button class="btn btn-icon btn-ghost" type="button" title="刷新预览" :disabled="!selectedProblems.length || emptyContent || previewing" @click="refreshPreview"><Icon name="refresh" :size="16" /></button>
           </div>
         </div>
         <div class="pv-stage">
-          <iframe
-            :key="previewKey"
-            :src="previewUrl"
-            class="pv-frame"
-            title="A4 讲义预览"
-          ></iframe>
-          <div v-if="previewing" class="pv-loading">
-            <span class="spin"></span>
-            <span>正在排版…</span>
+          <div v-if="emptyContent" class="pv-empty">
+            <div class="empty-ic"><Icon name="file-text" :size="24" /></div>
+            <h3>没有勾选可导出内容</h3>
+            <p>左侧勾选题目或解法内容后，这里会生成预览。</p>
+            <button class="btn btn-primary" type="button" @click="selectAllBlocks"><Icon name="check" :size="15" /> 全选内容</button>
           </div>
+          <template v-else>
+            <iframe
+              :key="previewKey"
+              :src="previewUrl"
+              class="pv-frame"
+              title="A4 讲义预览"
+            ></iframe>
+            <div v-if="previewing" class="pv-loading">
+              <span class="spin"></span>
+              <span>正在排版…</span>
+            </div>
+          </template>
         </div>
       </section>
     </div>
@@ -825,6 +855,9 @@ onBeforeUnmount(() => {
 .pv-tip { font-size: 11.5px; color: var(--ink-3); white-space: nowrap; }
 .pv-stage { position: relative; flex: 1; min-height: 0; background: #E9EDF5; }
 .pv-frame { width: 100%; height: 100%; border: 0; display: block; }
+.pv-empty { height: 100%; min-height: 420px; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 24px; text-align: center; color: var(--ink-3); }
+.pv-empty h3 { margin: 0 0 6px; color: var(--ink); font-size: 15px; }
+.pv-empty p { margin: 0 0 14px; font-size: 13px; }
 .pv-loading { position: absolute; inset: 0; background: rgba(233, 237, 245, .78); display: flex; align-items: center; justify-content: center; gap: 10px; font-weight: 600; color: var(--ink-2); font-size: 13.5px; }
 
 @media (max-width: 1180px) {

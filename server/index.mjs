@@ -1072,16 +1072,16 @@ function normOjIdentity(v) {
   return String(v || '').trim().toLowerCase()
 }
 
-/** 训练创建者：训练作者、账号与当前登录教师的用户名 / 邮箱 / uid 一致 */
-function isTrainingCreator(training, user) {
-  if (!training || !user) return false
+/** 资源创建者（训练 / 比赛）：作者或账号与当前登录教师的用户名 / 邮箱 / uid 一致 */
+function isResourceCreator(item, user) {
+  if (!item || !user) return false
   const mine = new Set(['username', 'email', 'uid'].map((k) => normOjIdentity(user[k])).filter(Boolean))
   if (!mine.size) return false
-  return ['author', 'username'].some((k) => mine.has(normOjIdentity(training[k])))
+  return ['author', 'username'].some((k) => mine.has(normOjIdentity(item[k])))
 }
 
-/** 当前教师是否为训练所属团队的队长（5）；管理员（4）OJ 仍要求训练密码，不放行 */
-async function isTrainingTeamOwner(cfg, token, gid) {
+/** 当前教师是否为资源所属团队的队长（5）；管理员（4）OJ 仍要求密码，不放行 */
+async function isTeamOwner(cfg, token, gid) {
   const teamId = Number(gid) || 0
   if (!teamId) return false
   try {
@@ -1097,8 +1097,15 @@ async function isTrainingTeamOwner(cfg, token, gid) {
 async function canAccessTraining(cfg, token, session, training, access) {
   if (!isPrivateTraining(training)) return true
   if (access?.access === true) return true
-  if (isTrainingCreator(training, session?.user)) return true
-  return isTrainingTeamOwner(cfg, token, training?.gid)
+  if (isResourceCreator(training, session?.user)) return true
+  return isTeamOwner(cfg, token, training?.gid)
+}
+
+/** 比赛访问权限：OJ 已放行，或当前教师是创建者 / 所属团队队长 */
+async function canAccessContest(cfg, token, session, contest, access) {
+  if (access?.access === true) return true
+  if (isResourceCreator(contest, session?.user)) return true
+  return isTeamOwner(cfg, token, contest?.gid)
 }
 
 /** 团队训练代理：GET 详情 / GET 题目（需已通过密码验证） / POST register（提交训练密码） */
@@ -1224,10 +1231,11 @@ async function handleContestProxy(req, res, url, pathname) {
       if (!detail || typeof detail !== 'object') return sendJson(res, 404, { ok: false, error: '比赛不存在或无权查看' })
       const contest = normalizeContestDetail(detail, cid)
       const participantCount = Number(contest.count ?? rankSummary?.total ?? 0) || 0
+      const accessOk = await canAccessContest(cfg, session.token, session, contest, access)
       return sendJson(res, 200, {
         ok: true,
         contest: { ...contest, participantCount },
-        access: access && typeof access === 'object' ? access.access === true : false
+        access: accessOk
       })
     }
     if (action === 'register' && req.method === 'POST') {
