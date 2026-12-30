@@ -253,6 +253,10 @@ img { max-width: 100%; }
 .toast .ic { width: 16px; height: 16px; }
 .toast.error { background: #B42318; }
 .toast.info { background: #344054; }
+.toast.has-action { pointer-events: auto; }
+.toast-sep { width: 1px; height: 14px; background: rgba(255, 255, 255, .24); margin: 0 2px; }
+.toast-act { border: 0; background: transparent; color: #A9C2FF; font: inherit; font-size: 13px; font-weight: 800; padding: 0 2px; cursor: pointer; }
+.toast-act:hover { color: #fff; text-decoration: underline; }
 @keyframes toast-in { from { opacity: 0; transform: translateY(-8px) scale(.97); } to { opacity: 1; transform: none; } }
 
 /* ---------- Modal ---------- */

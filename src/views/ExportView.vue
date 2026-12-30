@@ -1,7 +1,7 @@
 <script setup>
 import { ref, reactive, computed, watch, onMounted, onBeforeUnmount, nextTick } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { state, solutionsOf, savePreset, toast, statementOf, statementEntryOf, catalogOf, toggleSelected, setSelected } from '../lib/store'
+import { state, solutionsOf, savePreset, toast, statementOf, statementEntryOf, catalogOf, toggleSelected, setSelected, clearSelection } from '../lib/store'
 import { loadStatement, ensureCatalog } from '../lib/api'
 import { ojAuth } from '../lib/teams'
 import { normalizeLang } from '../lib/markdown'
@@ -229,6 +229,31 @@ function removeFromExport(p) {
   toast(`已移出「${label}」`)
   if (selectedProblems.value.length) schedulePreview()
   else { previewing.value = false; pageCount.value = 0 }
+}
+function clearAllSelected() {
+  const prevIds = selectedProblems.value.map((p) => p.id)
+  if (!prevIds.length) return
+  const count = prevIds.length
+  const prevBlocks = JSON.parse(JSON.stringify(blocks))
+  const prevExpanded = [...expanded]
+  clearSelection()
+  for (const id of Object.keys(blocks)) delete blocks[id]
+  expanded.clear()
+  clearTimeout(autoTimer)
+  clearTimeout(fallbackTimer)
+  previewing.value = false
+  previewReady.value = false
+  pageCount.value = 0
+  toast(`已移除 ${count} 道题`, 'success', 5000, {
+    label: '撤销',
+    onClick: () => {
+      setSelected([...state.selectedIds, ...prevIds])
+      Object.assign(blocks, prevBlocks)
+      expanded.clear()
+      prevExpanded.forEach((id) => expanded.add(id))
+      nextTick(() => { if (selectedProblems.value.length) schedulePreview() })
+    }
+  })
 }
 function selectAllBlocks() {
   for (const p of selectedProblems.value) {
@@ -665,6 +690,9 @@ onBeforeUnmount(() => {
 
         <div class="tree-foot">
           <span><Icon name="file-text" :size="14" /> 共 {{ selectedProblems.length }} 题 · {{ chosenCount }} 个内容块</span>
+          <button class="btn btn-xs btn-danger" type="button" title="移除全部已选题目" @click="clearAllSelected">
+            <Icon name="trash" :size="12" /> 全部移除
+          </button>
         </div>
       </section>
 

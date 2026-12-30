@@ -3,7 +3,7 @@ import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import Icon from '../components/Icon.vue'
 import Modal from '../components/Modal.vue'
-import { state, reloadState, setSelected, catalogOf, stmtKey, toast } from '../lib/store'
+import { state, reloadState, setSelected, clearSelection, catalogOf, stmtKey, toast } from '../lib/store'
 import { importProblemFromOj, ensureCatalog } from '../lib/api'
 import {
   getAiSettings, saveAiSettings, testAiProvider, listAiProviderModels, listAiTasks, createAiTask,
@@ -38,6 +38,16 @@ const selectedProblems = computed(() => state.selectedIds
 
 function removePicked(id) {
   setSelected(state.selectedIds.filter((x) => x !== id))
+}
+function clearPickedAll() {
+  const prevIds = selectedProblems.value.map((p) => p.id)
+  if (!prevIds.length) return
+  clearSelection()
+  pickHint.value = ''
+  toast(`已移除 ${prevIds.length} 道题`, 'success', 5000, {
+    label: '撤销',
+    onClick: () => setSelected([...state.selectedIds, ...prevIds])
+  })
 }
 async function addByOjId() {
   const raw = addOjId.value.trim().toUpperCase()
@@ -719,7 +729,12 @@ onBeforeUnmount(() => { if (pollTimer) clearInterval(pollTimer) })
               <h2 class="card-title">1. 选择题号</h2>
               <div class="card-sub">同步题库勾选，也可输题号</div>
             </div>
-            <router-link to="/problems" class="link sm-link">去题库选题 →</router-link>
+            <div class="sec-actions">
+              <button v-if="selectedProblems.length" class="btn btn-danger clear-picked-btn" type="button" title="移除全部已选题目" @click="clearPickedAll">
+                <Icon name="trash" :size="13" /> 全部移除
+              </button>
+              <router-link to="/problems" class="link sm-link">去题库选题 →</router-link>
+            </div>
           </div>
           <div class="picked-box">
             <div v-if="selectedProblems.length" class="picked-list">
@@ -1245,6 +1260,9 @@ onBeforeUnmount(() => { if (pollTimer) clearInterval(pollTimer) })
 
 .ai-setup-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; margin-bottom: 24px; }
 .sec-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 14px; }
+.sec-actions { display: flex; align-items: center; gap: 12px; flex: none; }
+.sec-actions .clear-picked-btn { height: 30px; padding: 0 10px; border-radius: 8px; font-size: 12.5px; gap: 5px; }
+.sec-actions .clear-picked-btn .ic { width: 13px; height: 13px; }
 .sm-link { font-size: 12.5px; white-space: nowrap; }
 .picked-box { min-height: 78px; border: 1px solid var(--line); border-radius: 12px; background: #FAFBFD; padding: 10px; margin-bottom: 10px; }
 .train-ctx { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-bottom: 10px; padding: 7px 10px; border-radius: 9px; background: #F3F7FF; color: #2F5BC2; font-size: 12.5px; font-weight: 600; }
@@ -1410,6 +1428,10 @@ onBeforeUnmount(() => { if (pollTimer) clearInterval(pollTimer) })
 @media (max-width: 700px) {
   .ai-page { padding: 18px 14px 48px; }
   .page-head { align-items: flex-start; flex-direction: column; gap: 12px; }
+  .sec-head { gap: 8px; }
+  .sec-actions { gap: 6px; }
+  .sec-actions .clear-picked-btn { padding: 0 7px; }
+  .sm-link { font-size: 12px; }
   .form-grid { grid-template-columns: 1fr; }
   .task-top { flex-direction: column; }
   .task-ops { width: 100%; }

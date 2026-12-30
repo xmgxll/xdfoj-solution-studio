@@ -1,5 +1,5 @@
 <script setup>
-import { state } from '../lib/store'
+import { state, runToastAction } from '../lib/store'
 import Icon from './Icon.vue'
 
 function iconOf(type) {
@@ -12,9 +12,13 @@ function iconOf(type) {
 <template>
   <Teleport to="body">
     <div class="toast-host">
-      <div v-for="t in state.toasts" :key="t.id" class="toast" :class="t.type">
+      <div v-for="t in state.toasts" :key="t.id" class="toast" :class="[t.type, { 'has-action': t.action }]">
         <Icon :name="iconOf(t.type)" :size="16" />
         <span>{{ t.message }}</span>
+        <template v-if="t.action">
+          <span class="toast-sep"></span>
+          <button class="toast-act" type="button" @click="runToastAction(t.id)">{{ t.action.label }}</button>
+        </template>
       </div>
     </div>
   </Teleport>

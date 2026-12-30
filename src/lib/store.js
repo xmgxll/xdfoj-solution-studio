@@ -56,13 +56,21 @@ const toPlain = (v) => JSON.parse(JSON.stringify(v))
 /* ---------------- Toast ---------------- */
 
 let toastSeed = 0
-export function toast(message, type = 'success', ms = 2600) {
+export function dismissToast(id) {
+  const idx = state.toasts.findIndex((t) => t.id === id)
+  if (idx >= 0) state.toasts.splice(idx, 1)
+}
+export function runToastAction(id) {
+  const t = state.toasts.find((x) => x.id === id)
+  if (!t?.action) return
+  const act = t.action
+  dismissToast(id)
+  if (typeof act.onClick === 'function') act.onClick()
+}
+export function toast(message, type = 'success', ms = 2600, action = null) {
   const id = ++toastSeed
-  state.toasts.push({ id, message, type })
-  setTimeout(() => {
-    const idx = state.toasts.findIndex((t) => t.id === id)
-    if (idx >= 0) state.toasts.splice(idx, 1)
-  }, ms)
+  state.toasts.push({ id, message, type, action: action?.label ? action : null })
+  setTimeout(() => dismissToast(id), ms)
 }
 
 /* ---------------- 派生数据 ---------------- */
