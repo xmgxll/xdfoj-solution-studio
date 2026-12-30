@@ -77,6 +77,10 @@ Solution Studio/
 ├─ index.html
 ├─ package.json
 ├─ vite.config.js            # dev 模式把 /api 代理到 127.0.0.1:3789
+├─ electron/                 # Electron 桌面壳（Windows 安装包）：main.mjs / preload.cjs / icon.ico
+├─ build/icon.ico            # 安装包与 exe 图标
+├─ electron-builder.config.cjs
+├─ scripts/                  # 打包脚本（Windows 便携包 / Electron 安装包）
 ├─ public/                   # 站点图标、静态资源
 ├─ server/
 │  ├─ index.mjs              # 本地薄服务：静态托管 + XDFOJ API 代理 + 配置 + 全量目录同步 + /api/ai/*
@@ -141,6 +145,22 @@ npm run dev:all        # 同时起 server(3789) 与 vite(5173)，vite 把 /api �
 
 > 只改前端代码时重新 `npm run build` 即可，`npm start` 的本地服务读盘托管 `dist/`，**不用重启**；只有改了 `server/index.mjs` 才需要重启服务。
 > 端口可用环境变量覆盖：`$env:PORT=4000; npm start`。
+
+---
+
+## Windows 安装包（Electron 桌面版）
+
+只做 Windows x64 安装包，产出 `release/题解工坊-Setup-<version>-x64.exe`。
+
+```powershell
+npm run dist:win        # 构建前端 + 打包 NSIS 安装包，并生成 release/electron-windows-manifest.json
+npm run electron:start  # 用当前 dist 直接启动 Electron 壳调试（数据目录可用 STUDIO_ELECTRON_DATA_DIR 覆盖）
+```
+
+- `electron/main.mjs` 负责启动本地 Node 服务、单实例、独立窗口、外链转交系统浏览器、PDF 用 `printToPDF` 保存；`electron/preload.cjs` 只暴露桌面桥，不向页面开放 Node 权限。
+- 安装按用户进行，默认目录 `%LOCALAPPDATA%\Programs\题解工坊`；数据目录 `%APPDATA%\题解工坊\data`（卸载默认保留）。首次启动只写入共享题解种子，不含 `oj-auth.json`、`config.json`、AI 配置或测试文件。
+- 浏览器版完全保留：页面未注入桌面桥时，导出 PDF 仍然走原来的打印窗口。
+- 未配置 Windows 代码签名证书时，SmartScreen 可能提示“未知发布者”。
 
 ---
 

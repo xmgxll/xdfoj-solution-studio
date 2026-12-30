@@ -509,19 +509,47 @@ function onMessage(e) {
 
 /* ---------- 导出 PDF ---------- */
 
-function exportPdf() {
-  if (!selectedProblems.value.length || emptyContent.value) return
-  const job = buildJob()
-  writeLS('printJob', job)
+const exportingPdf = ref(false)
+
+function recordPdfExport(job, pages = pageCount.value || 0) {
   const history = readLS('studio:exportHistory', [])
   history.unshift({
     at: nowISO(),
     title: layout.lectureTitle,
     problems: job.problemIds.length,
-    pages: pageCount.value || 0,
+    pages,
     kind: 'pdf'
   })
   writeLS('studio:exportHistory', history.slice(0, 20))
+}
+
+async function exportPdf() {
+  if (!selectedProblems.value.length || emptyContent.value) return
+  const job = buildJob()
+  writeLS('printJob', job)
+
+  // Electron 桌面端：主进程用 printToPDF 直接保存，不再弹打印窗口
+  if (window.studioDesktop?.isDesktop) {
+    if (exportingPdf.value) return
+    exportingPdf.value = true
+    try {
+      const res = await window.studioDesktop.exportPdf({ suggestedName: layout.lectureTitle || '题解讲义' })
+      if (res?.canceled) return
+      if (!res?.ok) {
+        toast('导出失败：' + (res?.error || '未知错误'), 'error')
+        return
+      }
+      recordPdfExport(job, res.pages)
+      toast(`已导出：${res.fileName || 'PDF'}`)
+    } catch (e) {
+      toast('导出失败：' + (e?.message || '未知错误'), 'error')
+    } finally {
+      exportingPdf.value = false
+    }
+    return
+  }
+
+  recordPdfExport(job)
   const w = window.open('/print?run=1', '_blank')
   if (!w) toast('浏览器拦截了新窗口，请允许本页弹出窗口后重试', 'error')
   else toast('已打开打印窗口，选择「另存为 PDF」')
@@ -563,7 +591,9 @@ onBeforeUnmount(() => {
         <button class="btn btn-soft" type="button" :disabled="!selectedProblems.length || previewing || emptyContent" @click="refreshPreview">
           <span v-if="previewing" class="spin"></span><Icon v-else name="refresh" :size="15" /> 刷新预览
         </button>
-        <button class="btn btn-primary" type="button" :disabled="!selectedProblems.length || emptyContent" @click="exportPdf"><Icon name="download" :size="16" /> 导出 PDF</button>
+        <button class="btn btn-primary" type="button" :disabled="!selectedProblems.length || emptyContent || exportingPdf" @click="exportPdf">
+          <span v-if="exportingPdf" class="spin"></span><Icon v-else name="download" :size="16" /> {{ exportingPdf ? '正在生成 PDF…' : '导出 PDF' }}
+        </button>
       </div>
     </div>
 

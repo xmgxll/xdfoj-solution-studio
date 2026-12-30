@@ -388,6 +388,7 @@ async function run() {
   if (!job || !Array.isArray(job.problemIds) || !job.problemIds.length) {
     fatal(root, '没有找到导出任务。请先在「导出中心」勾选题目并生成预览，或从导出中心点击「导出 PDF」。')
     window.parent?.postMessage({ type: 'paged-error', message: '缺少导出任务' }, window.location.origin)
+    if (autoRun) window.studioDesktop?.printFailed?.('缺少导出任务')
     return
   }
 
@@ -509,7 +510,12 @@ async function run() {
     window.dispatchEvent(new CustomEvent('paged-ready', { detail: { pages: pages.length } }))
 
     if (autoRun) {
-      setTimeout(() => { window.focus(); window.print() }, 650)
+      if (window.studioDesktop?.isDesktop) {
+        // Electron 桌面端：通知主进程用 printToPDF 生成并保存
+        setTimeout(() => { window.studioDesktop.printReady?.({ pages: pages.length }) }, 200)
+      } else {
+        setTimeout(() => { window.focus(); window.print() }, 650)
+      }
     }
   } catch (e) {
     console.error('[print] 排版失败', e)
@@ -519,6 +525,7 @@ async function run() {
     if (window.parent && window.parent !== window) {
       window.parent.postMessage({ type: 'paged-error', message: msg }, window.location.origin)
     }
+    if (autoRun) window.studioDesktop?.printFailed?.(msg)
   }
 }
 

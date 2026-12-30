@@ -10,7 +10,9 @@
     "dev:all": "concurrently -k -n SERVER,VITE -c green,blue \"npm:server\" \"npm:dev\"",
     "build": "vite build",
     "preview": "vite preview",
-    "start": "node server/index.mjs"
+    "start": "node server/index.mjs",
+    "electron:start": "electron electron/main.mjs",
+    "dist:win": "npm run build && node scripts/build-electron-win.mjs"
   },
   "dependencies": {
     "@codemirror/lang-cpp": "^6.0.3",
@@ -35,6 +37,8 @@
   "devDependencies": {
     "@vitejs/plugin-vue": "^6.1.2",
     "concurrently": "^10.1.0",
+    "electron": "^45.8.3",
+    "electron-builder": "^26.18.0",
     "playwright-core": "^1.66.1",
     "vite": "^8.4.6"
   }
