@@ -68,7 +68,7 @@ function save() {
       </div>
       <div class="field">
         <label>水印（留空不显示）</label>
-        <input v-model="f.watermark" class="input" placeholder="内部资料" />
+        <input v-model="f.watermark" class="input" placeholder="新东方内部资料" />
       </div>
       <div class="field span2">
         <label>页眉文字</label>

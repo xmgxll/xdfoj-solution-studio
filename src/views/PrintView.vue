@@ -435,7 +435,7 @@ async function run() {
 
     // 3. 生成 HTML
     const layout = {
-      lectureTitle: '题解讲义', subtitle: '', teacher: '', date: '', watermark: '', headerText: '',
+      lectureTitle: '题解讲义', subtitle: '', teacher: '', date: '', watermark: '新东方内部资料', headerText: '',
       showCover: true, showToc: true, showLinks: true,
       ...(job.layout || {})
     }

@@ -79,7 +79,7 @@ const accountName = computed(() => {
 })
 
 const layout = reactive({
-  lectureTitle: '题解讲义', subtitle: '', teacher: accountName.value, date: '', watermark: '内部资料',
+  lectureTitle: '题解讲义', subtitle: '', teacher: accountName.value, date: '', watermark: '新东方内部资料',
   headerText: '', showCover: true, showToc: true, showLinks: true
 })
 
@@ -90,7 +90,7 @@ function defaultLayout() {
     subtitle: 'XDFOJ 题解系统 · 课堂讲义',
     teacher: accountName.value || state.settings.teacherName || '方老师',
     date: `${now.getFullYear()} 年 ${now.getMonth() + 1} 月`,
-    watermark: '内部资料',
+    watermark: '新东方内部资料',
     headerText: '题解讲义',
     showCover: true,
     showToc: true,
@@ -103,6 +103,8 @@ if (savedLayout && typeof savedLayout === 'object') {
   const restored = { ...savedLayout }
   // 旧版默认署名写死「方老师」，读取时迁到当前教师账号姓名；用户自己改过的署名保留
   if (restored.teacher === '方老师') restored.teacher = accountName.value
+  // 旧版默认水印是「内部资料」，自动换成新默认；用户清空或自定义的水印保留
+  if (restored.watermark === '内部资料') restored.watermark = '新东方内部资料'
   Object.assign(layout, restored)
 }
 
