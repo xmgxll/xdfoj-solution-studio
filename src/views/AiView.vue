@@ -235,28 +235,55 @@ const testingId = ref('')
 const doubaoModels = ref([])
 const doubaoModelsLoading = ref(false)
 const doubaoModelsError = ref('')
-const customEditing = ref(false)
 let doubaoModelsKey = ''
 let doubaoLoadTimer = null
 let doubaoLoadSeq = 0
 const isWorkbuddyForm = computed(() => providerForm.value.type === 'cli' && /workbuddy|codebuddy/i.test([providerForm.value.name, providerForm.value.command, providerForm.value.argsText].join(' ')))
 const isDoubaoForm = computed(() => providerForm.value.type === 'cli' && /doubao/i.test([providerForm.value.name, providerForm.value.command, providerForm.value.argsText].join(' ')))
 const isListForm = computed(() => isWorkbuddyForm.value || isDoubaoForm.value)
-const customSelectValue = computed({
-  get() { return customEditing.value ? '__custom__' : (providerForm.value.model || '__custom__') },
-  set(v) {
-    if (v === '__custom__') {
-      customEditing.value = true
-    } else {
-      customEditing.value = false
-      providerForm.value.model = v
-    }
-  }
-})
+function workbuddyRateFor(modelId) {
+  const m = WORKBUDDY_MODELS.find((x) => x.id === modelId) || WORKBUDDY_MODELS[0]
+  return m.rate
+}
+function workbuddyOptionLabel(m) {
+  const dup = WORKBUDDY_MODELS.some((x) => x.id !== m.id && x.name === m.name)
+  if (!dup) return m.name
+  return `${m.name}（${Number(m.rate) === 0 ? '免费' : 'x' + formatRateText(m.rate)}）`
+}
 function formRateNumber() {
   const raw = String(providerForm.value.creditRateText ?? '').trim()
   const n = Number(raw)
   return raw !== '' && Number.isFinite(n) && n >= 0 ? Math.min(999, n) : 0
+}
+const formRateDisplay = computed(() => {
+  if (isWorkbuddyForm.value) return formatRateText(workbuddyRateFor(providerForm.value.model))
+  if (isDoubaoForm.value) {
+    const m = doubaoModels.value.find((x) => x.id === providerForm.value.model)
+    if (m) {
+      const r = Number(m.rate)
+      if (Number.isFinite(r)) return formatRateText(r)
+    }
+  }
+  return formatRateText(formRateNumber())
+})
+function syncListFormRate() {
+  const f = providerForm.value
+  let rate = null
+  if (isWorkbuddyForm.value) {
+    const m = WORKBUDDY_MODELS.find((x) => x.id === f.model) || WORKBUDDY_MODELS[0]
+    if (!f.model) f.model = m.id
+    rate = m.rate
+  } else if (isDoubaoForm.value) {
+    const m = doubaoModels.value.find((x) => x.id === f.model)
+    if (m) {
+      const r = Number(m.rate)
+      if (Number.isFinite(r)) rate = r
+    }
+  }
+  if (rate !== null) {
+    f.creditRate = rate
+    f.creditRateText = formatRateText(rate)
+  }
 }
 
 function blankProvider() {
@@ -331,6 +358,9 @@ watch(doubaoLoadKey, (key) => {
 watch(providerModalOpen, (open) => {
   if (!open) clearTimeout(doubaoLoadTimer)
 })
+watch([isWorkbuddyForm, () => providerForm.value.model], () => {
+  if (providerModalOpen.value) syncListFormRate()
+})
 
 function openProvider(p = null) {
   modalTest.value = { ok: null, text: '' }
@@ -347,15 +377,12 @@ function openProvider(p = null) {
       form.model = m.id
       form.creditRate = m.rate
       form.creditRateText = formatRateText(m.rate)
-      customEditing.value = false
     } else {
       form.model = providerModelId(p)
-      customEditing.value = false
     }
     providerForm.value = form
   } else {
     providerForm.value = blankProvider()
-    customEditing.value = true
   }
   providerModalOpen.value = true
   if (isDoubaoForm.value) loadDoubaoModels(true)
@@ -1045,40 +1072,38 @@ onBeforeUnmount(() => { if (pollTimer) clearInterval(pollTimer) })
           <input v-model="providerForm.name" class="input" type="text" placeholder="例如 豆包 CLI / WorkBuddy CLI" />
         </div>
         <div class="field">
-          <label>模型与积分倍率</label>
+          <label>通道类型</label>
+          <div class="chip-row">
+            <button class="ai-chip" :class="{ active: providerForm.type === 'api' }" type="button" @click="providerForm.type = 'api'">API（OpenAI 兼容）</button>
+            <button class="ai-chip" :class="{ active: providerForm.type === 'cli' }" type="button" @click="providerForm.type = 'cli'">本地 CLI / Agent</button>
+          </div>
+        </div>
+      </div>
+      <div class="model-rate-grid">
+        <div class="field">
+          <label>模型</label>
           <select v-if="isWorkbuddyForm" v-model="providerForm.model" class="select">
-            <option v-if="providerForm.model && !WORKBUDDY_MODELS.some((m) => m.id === providerForm.model)" :value="providerForm.model">{{ modelRateText(providerForm.model, providerForm.creditRate) }}</option>
-            <option v-for="m in WORKBUDDY_MODELS" :key="m.id" :value="m.id">{{ modelRateText(m.name, m.rate) }}</option>
+            <option v-if="providerForm.model && !WORKBUDDY_MODELS.some((m) => m.id === providerForm.model)" :value="providerForm.model">{{ providerForm.model }}</option>
+            <option v-for="m in WORKBUDDY_MODELS" :key="m.id" :value="m.id">{{ workbuddyOptionLabel(m) }}</option>
           </select>
           <template v-else-if="isDoubaoForm">
             <select v-model="providerForm.model" class="select" @change="onDoubaoModelChange">
               <option v-if="!providerForm.model" value="" disabled>读取模型…</option>
-              <option v-if="providerForm.model && !doubaoModels.some((m) => m.id === providerForm.model)" :value="providerForm.model">{{ modelRateText(providerForm.modelName || providerForm.model, formRateNumber()) }}</option>
-              <option v-for="m in doubaoModels" :key="m.id" :value="m.id">{{ modelRateText(m.name, m.rate ?? 1) }}</option>
+              <option v-if="providerForm.model && !doubaoModels.some((m) => m.id === providerForm.model)" :value="providerForm.model">{{ providerForm.modelName || providerForm.model }}</option>
+              <option v-for="m in doubaoModels" :key="m.id" :value="m.id">{{ m.name || m.id }}</option>
             </select>
             <div v-if="doubaoModelsError" class="field-tip err-text">{{ doubaoModelsError }}</div>
           </template>
-          <template v-else>
-            <select v-model="customSelectValue" class="select">
-              <option v-if="providerForm.model" :value="providerForm.model">{{ modelRateText(providerForm.modelName || providerForm.model, formRateNumber()) }}</option>
-              <option value="__custom__">自定义模型与积分倍率…</option>
-            </select>
-            <div v-if="customSelectValue === '__custom__'" class="model-rate-box custom-rate-box">
-              <input v-model="providerForm.model" class="model-name-input mono" type="text" placeholder="模型名" />
-              <span class="rate-sep">·</span>
-              <span class="rate-edit">
-                <span class="rate-label">积分 x</span>
-                <input v-model="providerForm.creditRateText" class="rate-value mono" type="text" inputmode="decimal" aria-label="积分倍率" @blur="normalizeRateText" />
-              </span>
-            </div>
-          </template>
+          <input v-else v-model="providerForm.model" class="input mono" type="text" placeholder="模型名" />
         </div>
-      </div>
-      <div class="field">
-        <label>通道类型</label>
-        <div class="chip-row">
-          <button class="ai-chip" :class="{ active: providerForm.type === 'api' }" type="button" @click="providerForm.type = 'api'">API（OpenAI 兼容）</button>
-          <button class="ai-chip" :class="{ active: providerForm.type === 'cli' }" type="button" @click="providerForm.type = 'cli'">本地 CLI / Agent</button>
+        <div class="field">
+          <label>积分倍率</label>
+          <div class="rate-field" :class="{ auto: isListForm }">
+            <span class="rate-x">x</span>
+            <input v-if="isListForm" class="rate-num mono" type="text" :value="formRateDisplay" readonly tabindex="-1" aria-label="积分倍率" aria-readonly="true" />
+            <input v-else v-model="providerForm.creditRateText" class="rate-num mono" type="text" inputmode="decimal" aria-label="积分倍率" @blur="normalizeRateText" />
+            <span v-if="isListForm" class="rate-auto-tag">自动</span>
+          </div>
         </div>
       </div>
 
@@ -1291,22 +1316,24 @@ onBeforeUnmount(() => { if (pollTimer) clearInterval(pollTimer) })
 .err-text { color: var(--red); margin-top: 6px; }
 
 .form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-bottom: 12px; }
-.model-rate-box {
-  display: flex; align-items: center; gap: 4px; height: 38px; padding: 0 11px;
+.modal .form-grid { margin-bottom: 0; }
+.modal .ai-chip { height: 38px; padding: 0 12px; border-radius: 10px; }
+.model-rate-grid { display: grid; grid-template-columns: minmax(0, 1fr) 196px; gap: 12px; }
+.rate-field {
+  display: flex; align-items: center; gap: 8px; height: 38px; padding: 0 11px;
   border: 1px solid var(--line); border-radius: 10px; background: #fff; box-sizing: border-box;
 }
-.model-rate-box:focus-within { border-color: var(--primary); }
-.model-rate-box input {
-  height: 100%; min-width: 0; border: 0; outline: none; background: transparent;
-  color: var(--ink); font-size: 13px; font-family: var(--mono);
+.rate-field:not(.auto):focus-within { border-color: var(--primary); box-shadow: 0 0 0 3px rgba(61, 99, 245, .13); }
+.rate-field.auto { background: #F7F9FC; }
+.rate-x { color: var(--ink-3); font-family: var(--mono); font-size: 13px; flex: none; line-height: 1; }
+.rate-num {
+  flex: 1; min-width: 0; height: 100%; padding: 0; border: 0; outline: none; background: transparent;
+  color: var(--ink); font-family: var(--mono); font-size: 13px;
 }
-.model-name-input { flex: 1; padding: 0; }
-.custom-rate-box { margin-top: 2px; }
-.rate-sep { color: var(--ink-3); flex: none; }
-.rate-edit { display: inline-flex; align-items: center; flex: none; }
-.rate-label { color: var(--ink-3); font-size: 12.5px; white-space: nowrap; }
-.rate-value { width: 42px; padding: 0; color: var(--ink) !important; }
-.model-rate-box input::placeholder { color: #A9B2C4; }
+.rate-auto-tag {
+  flex: none; padding: 2px 7px; border-radius: 6px; background: #EEF1F6;
+  color: var(--ink-3); font-size: 11.5px; font-weight: 600; line-height: 1.45;
+}
 .ai-page .field { min-width: 0; }
 .prompt-field { margin-bottom: 12px; }
 .prompt-ta { min-height: 76px; resize: vertical; line-height: 1.6; }
@@ -1433,6 +1460,7 @@ onBeforeUnmount(() => { if (pollTimer) clearInterval(pollTimer) })
   .sec-actions .clear-picked-btn { padding: 0 7px; }
   .sm-link { font-size: 12px; }
   .form-grid { grid-template-columns: 1fr; }
+  .model-rate-grid { grid-template-columns: 1fr; }
   .task-top { flex-direction: column; }
   .task-ops { width: 100%; }
   .verif-grid { grid-template-columns: 1fr; }
