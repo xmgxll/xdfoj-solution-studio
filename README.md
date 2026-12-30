@@ -157,7 +157,7 @@ npm run dist:win        # 构建前端 + 打包 NSIS 安装包，并生成 relea
 npm run electron:start  # 用当前 dist 直接启动 Electron 壳调试（数据目录可用 STUDIO_ELECTRON_DATA_DIR 覆盖）
 ```
 
-- `electron/main.mjs` 负责启动本地 Node 服务、单实例、独立窗口、外链转交系统浏览器、PDF 用 `printToPDF` 保存；`electron/preload.cjs` 只暴露桌面桥，不向页面开放 Node 权限。
+- `electron/main.mjs` 负责启动本地 Node 服务、单实例、系统托盘（点窗口关闭按钮隐藏到托盘，托盘图标点击重新打开，托盘右键菜单退出）、独立窗口、外链转交系统浏览器、PDF 用 `printToPDF` 保存；`electron/preload.cjs` 只暴露桌面桥，不向页面开放 Node 权限。
 - 安装按用户进行，默认目录 `%LOCALAPPDATA%\Programs\题解工坊`；数据目录 `%APPDATA%\题解工坊\data`（卸载默认保留）。首次启动只写入共享题解种子，不含 `oj-auth.json`、`config.json`、AI 配置或测试文件。
 - 浏览器版完全保留：页面未注入桌面桥时，导出 PDF 仍然走原来的打印窗口。
 - 未配置 Windows 代码签名证书时，SmartScreen 可能提示“未知发布者”。

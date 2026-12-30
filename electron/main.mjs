@@ -1,6 +1,6 @@
 // Electron 主进程：启动本地 Node 服务，用独立窗口加载题解工坊
 // 桌面端只做“壳 + 数据目录 + PDF 导出 + 外链转发”，业务接口仍由 server/index.mjs 提供
-import { app, BrowserWindow, Menu, dialog, ipcMain, shell } from 'electron'
+import { app, BrowserWindow, Menu, dialog, ipcMain, shell, Tray, nativeImage } from 'electron'
 import fs from 'node:fs'
 import fsp from 'node:fs/promises'
 import http from 'node:http'
@@ -41,6 +41,8 @@ let serverLogFile = ''
 let serverStartupPhase = true
 let appQuitting = false
 let exportInFlight = null
+let tray = null
+let trayTipShown = false
 
 function logLine(text) {
   try {
@@ -204,6 +206,7 @@ function wireWindowNavigation(win) {
 }
 
 function createMainWindow() {
+  if (!serverBaseUrl) return
   mainWindow = new BrowserWindow({
     width: 1440,
     height: 900,
@@ -228,8 +231,61 @@ function createMainWindow() {
   mainWindow.once('ready-to-show', () => {
     if (mainWindow && !mainWindow.isDestroyed()) mainWindow.show()
   })
+  mainWindow.on('close', (event) => {
+    if (appQuitting) return
+    event.preventDefault()
+    hideToTray()
+  })
+  mainWindow.on('query-session-end', () => { appQuitting = true })
   mainWindow.on('closed', () => { mainWindow = null })
   mainWindow.loadURL(`${serverBaseUrl}/`)
+}
+
+function showMainWindow() {
+  if (!serverBaseUrl) return
+  if (!mainWindow || mainWindow.isDestroyed()) {
+    createMainWindow()
+    return
+  }
+  if (mainWindow.isMinimized()) mainWindow.restore()
+  mainWindow.show()
+  mainWindow.focus()
+}
+
+function quitApp() {
+  appQuitting = true
+  app.quit()
+}
+
+function hideToTray() {
+  if (!mainWindow || mainWindow.isDestroyed()) return
+  mainWindow.hide()
+  if (tray && !trayTipShown) {
+    trayTipShown = true
+    try {
+      tray.displayBalloon({
+        iconType: 'info',
+        title: APP_NAME,
+        content: '已放到系统托盘，点图标可以重新打开；右键图标可退出。'
+      })
+    } catch { /* 系统通知不可用时忽略 */ }
+  }
+}
+
+function createTray() {
+  if (tray) return tray
+  const icon = nativeImage.createFromPath(ICON_PATH)
+  if (icon.isEmpty()) throw new Error('缺少托盘图标，请重新安装题解工坊')
+  tray = new Tray(icon)
+  tray.setToolTip(APP_NAME)
+  tray.setContextMenu(Menu.buildFromTemplate([
+    { label: '打开题解工坊', click: () => showMainWindow() },
+    { type: 'separator' },
+    { label: '退出题解工坊', click: () => quitApp() }
+  ]))
+  tray.on('click', () => showMainWindow())
+  logLine('\n[tray] ready\n')
+  return tray
 }
 
 function setupMenu() {
@@ -237,7 +293,7 @@ function setupMenu() {
     {
       label: '文件',
       submenu: [
-        { label: '退出', accelerator: 'Alt+F4', click: () => app.quit() }
+        { label: '退出', click: () => quitApp() }
       ]
     },
     {
@@ -381,6 +437,7 @@ async function bootstrap() {
     serverStartupPhase = false
     setupMenu()
     registerIpc()
+    createTray()
     createMainWindow()
   } catch (err) {
     logLine(`\n[startup error] ${err?.stack || err}\n`)
@@ -393,10 +450,10 @@ if (!app.requestSingleInstanceLock()) {
   app.quit()
 } else {
   app.on('second-instance', () => {
-    if (!mainWindow || mainWindow.isDestroyed()) return
-    if (mainWindow.isMinimized()) mainWindow.restore()
-    mainWindow.show()
-    mainWindow.focus()
+    showMainWindow()
+  })
+  app.on('activate', () => {
+    showMainWindow()
   })
   app.on('before-quit', () => {
     appQuitting = true
@@ -405,9 +462,13 @@ if (!app.requestSingleInstanceLock()) {
   app.on('will-quit', () => {
     appQuitting = true
     stopServer()
+    if (tray) {
+      tray.destroy()
+      tray = null
+    }
   })
   app.on('window-all-closed', () => {
-    app.quit()
+    if (appQuitting) app.quit()
   })
   app.whenReady().then(bootstrap)
 }
