@@ -10,3 +10,4 @@ server/data/config.json
 server/data/
 test-output/
 .qc/
+release/
