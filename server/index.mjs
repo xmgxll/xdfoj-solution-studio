@@ -1344,7 +1344,7 @@ async function handleApi(req, res, url) {
   }
 
   if (pathname === '/api/health' && req.method === 'GET') {
-    return sendJson(res, 200, { ok: true, name: 'xdfoj-solution-studio', version: '1.3.2' })
+    return sendJson(res, 200, { ok: true, name: 'xdfoj-solution-studio', version: '1.3.3' })
   }
 
   /* ---------------- 新东方 OJ 教师登录 ---------------- */
