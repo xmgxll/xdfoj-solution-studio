@@ -6,6 +6,7 @@ import '../styles/print.css'
 import hljs from 'highlight.js'
 import { loadState, assetUrl } from '../lib/remotedb'
 import { renderMarkdown, normalizeLang, langLabel } from '../lib/markdown'
+import { resolveCoverTags } from '../lib/coverTags'
 import { readLS } from '../lib/utils'
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]))
@@ -77,7 +78,7 @@ function coverHtml(job, ctx) {
         <h1 class="cover-title">${esc(layout.lectureTitle || '题解讲义')}</h1>
         ${layout.subtitle ? `<div class="cover-sub">${esc(layout.subtitle)}</div>` : ''}
         <div class="cover-rule"></div>
-        <div class="cover-tags">${tags.map((t) => `<span>${esc(t)}</span>`).join('')}</div>
+        ${tags.length ? `<div class="cover-tags">${tags.map((t) => `<span>${esc(t)}</span>`).join('')}</div>` : ''}
         <div class="cover-stats">
           <div><b>${probCount}</b><span>道题目</span></div>
           <div><b>${solCount}</b><span>种解法</span></div>
@@ -437,13 +438,10 @@ async function run() {
     // 3. 生成 HTML
     const layout = {
       lectureTitle: '题解讲义', subtitle: '', teacher: '', date: '', watermark: '新东方内部资料', headerText: '',
-      showCover: true, showToc: true, showLinks: true,
+      showCover: true, showToc: true, showLinks: true, coverTags: null,
       ...(job.layout || {})
     }
-    const tagCount = new Map()
-    for (const it of items) for (const t of it.p.tags || []) tagCount.set(t, (tagCount.get(t) || 0) + 1)
-    const tags = [...tagCount.entries()].sort((a, b) => b[1] - a[1]).slice(0, 6).map((x) => x[0])
-    if (!tags.length) tags.push('题解讲义', '课堂讲义')
+    const tags = resolveCoverTags(layout, items.map((it) => it.p))
     const solCount = items.reduce((n, it) => n + countSelectedSolutions(job, it.p.id, it.sols), 0)
     const langs = new Set()
     for (const it of items) {
