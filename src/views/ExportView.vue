@@ -6,7 +6,7 @@ import { loadStatement, ensureCatalog } from '../lib/api'
 import { ojAuth } from '../lib/teams'
 import { normalizeLang } from '../lib/markdown'
 import { readLS, writeLS, nowISO, diffBadgeClass } from '../lib/utils'
-import { collectCoverTags } from '../lib/coverTags'
+import { collectCoverTags, FALLBACK_COVER_TAGS } from '../lib/coverTags'
 import Icon from '../components/Icon.vue'
 import LayoutDialog from '../components/LayoutDialog.vue'
 import Modal from '../components/Modal.vue'
@@ -28,9 +28,12 @@ const SOL_LABELS = { idea: '解题思路', complexity: '复杂度', code: '参�
 
 const selectedProblems = computed(() => state.problems.filter((p) => state.selectedIds.includes(p.id)))
 const missingSolutionIds = computed(() => selectedProblems.value.filter((p) => solutionsOf(p.id).length === 0).map((p) => p.id))
-const coverTagOptions = computed(() => collectCoverTags(
-  selectedProblems.value.map((p) => ({ ...p, tags: statementOf(p)?.tags || p.tags || [] }))
-).map((x) => x.name))
+const coverTagOptions = computed(() => {
+  const list = collectCoverTags(
+    selectedProblems.value.map((p) => ({ ...p, tags: statementOf(p)?.tags || p.tags || [] }))
+  ).map((x) => x.name)
+  return list.length ? list : [...FALLBACK_COVER_TAGS]
+})
 
 function goAiFill() {
   if (!missingSolutionIds.value.length) return
